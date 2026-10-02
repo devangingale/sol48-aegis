@@ -41,10 +41,16 @@ Types: `site_id` string; `score` number 0–100; `layers` has exactly the keys
 human-approved entry in the Decision log.
 
 ## Workflow rules
-- `main` must always be in a working state.
-- Short-lived branches only (under ~4 hours).
-- Agents open PRs; **only humans merge**.
+- **Branch naming:** `<area>/<short-task>`, e.g. `data/mola-tiles`, `frontend/layer-toggles`, `features/dust-slider`.
+- Short-lived task branches only. No per-person long-lived branches.
+- No branch lives longer than ~4 hours. Delete the branch after merge.
+- `main` must always be in a working, demo-ready state.
+- Agents open PRs; **only humans merge PRs**.
 - No force-push to `main`. No rebasing `main`.
+- **Branch protection status:** intended policy is direct pushes blocked and a PR required
+  on `main`, but GitHub's free plan does not allow protection on private repos (HTTP 403),
+  so it is **not enforced**. Until that changes, everyone (humans and agents) must follow
+  the rules above by convention: never push directly to `main`.
 
 ## Decision log
 <!-- Append-only. Newest at the bottom. Format: YYYY-MM-DD — decision — who -->
