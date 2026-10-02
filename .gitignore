@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Node
+node_modules/
+
+# Data formats (never commit large data files; tiny samples go in assets/)
+*.tif
+*.tiff
+*.nc
+*.hdf5
+*.img
+*.lbl
+*.csv
+!assets/*.csv
+
+# Secrets / env
+.env
+.env.*
+
+# OS
+.DS_Store
+
+# Video
+*.mp4
+*.mov
