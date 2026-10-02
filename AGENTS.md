@@ -47,6 +47,7 @@ human-approved entry in the Decision log.
 - `main` must always be in a working, demo-ready state.
 - Agents open PRs; **only humans merge PRs**.
 - No force-push to `main`. No rebasing `main`.
+- After cloning, run `sh scripts/install-hooks.sh` once to install the pre-push hook that blocks direct pushes to main.
 - **Branch protection status:** intended policy is direct pushes blocked and a PR required
   on `main`, but GitHub's free plan does not allow protection on private repos (HTTP 403),
   so it is **not enforced**. Until that changes, everyone (humans and agents) must follow
