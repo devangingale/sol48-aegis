@@ -28,7 +28,11 @@
     <input id="ex" type="range" min="1" max="10" step="0.5" value="3" style="width:100%"></div>
   <div><span class="sw" style="border-color:#ffd400"></span>100 km exploration zone</div>
   <div><span class="sw" style="border-color:#3cf"></span>DEM coverage (1° × 1°)</div>
-  <small>Terrain: MGS MOLA MEGDR 128 px/deg (463 m), NASA PDS Geosciences Node.
+  <div><label><input id="ctx" type="checkbox" checked> CTX 6 m imagery</label>
+    <span id="ctxinfo" style="color:#aaa"></span></div>
+  <small>Imagery: MRO Context Camera (CTX) 6 m, Mars 2020 TRN orthomosaic (USGS Astrogeology for NASA),
+    covers 32 × 30 km of western Jezero and the delta. Fetch with <code>fetch-ctx.sh</code>.<br>
+    Terrain: MGS MOLA MEGDR 128 px/deg (463 m), NASA PDS Geosciences Node.
     Heights are relative to the MOLA areoid, drawn on the Mars ellipsoid, so absolute heights are approximate.
     Outside the DEM box the surface is a flat placeholder, not data. No Cesium ion content is used.</small>
 </div>
@@ -45,6 +49,13 @@ window.addEventListener('unhandledrejection', e => status('Error: ' + (e.reason?
 const BOX = { w: 77.1015625, e: 78.1015625, s: 17.90625, n: 18.90625 };
 const SITE = { lon: 77.6, lat: 18.4 };
 const R_MARS = 3396190;
+
+// CTX orthomosaic bounds in metres (gdalinfo), same Mars 2000 sphere equirectangular CRS as the DEM
+const CTX_URL = 'data/jezero_ctx_6m.webp';
+const CTX_PX = { w: 5322, h: 5040 };  // source size, before the 1 px border
+const CTX_M = { ulx: 4573663.251, uly: 1109693.140, lrx: 4605595.251, lry: 1079453.140 };
+const m2deg = m => m / R_MARS * 180 / Math.PI;
+const CTX = { w: m2deg(CTX_M.ulx), e: m2deg(CTX_M.lrx), s: m2deg(CTX_M.lry), n: m2deg(CTX_M.uly) };
 
 async function readTif(url) {
   const res = await fetch(url);
@@ -149,6 +160,24 @@ viewer.imageryLayers.addImageryProvider(new C.SingleTileImageryProvider({
   url: cv.toDataURL(), rectangle: C.Rectangle.fromDegrees(BOX.w - px, BOX.s - py, BOX.e + px, BOX.n + py),
   tileWidth: cv.width, tileHeight: cv.height, ellipsoid: ell,
 }));
+
+// CTX texture on top. fetch-ctx.sh already added the 1 px transparent border, so the
+// rectangle is grown by one source pixel on each side.
+const ctxInfo = document.getElementById('ctxinfo');
+let ctxLayer = null;
+try {
+  const qx = (CTX.e - CTX.w) / CTX_PX.w, qy = (CTX.n - CTX.s) / CTX_PX.h;
+  const provider = await C.SingleTileImageryProvider.fromUrl(CTX_URL, {
+    rectangle: C.Rectangle.fromDegrees(CTX.w - qx, CTX.s - qy, CTX.e + qx, CTX.n + qy),
+    ellipsoid: ell, credit: 'CTX: NASA/JPL/MSSS, mosaic USGS Astrogeology',
+  });
+  ctxLayer = viewer.imageryLayers.addImageryProvider(provider);
+  ctxInfo.textContent = `(${CTX_PX.w}×${CTX_PX.h} px)`;
+} catch (e) {
+  ctxInfo.textContent = '(not found: run fetch-ctx.sh)';
+  document.getElementById('ctx').disabled = true;
+}
+document.getElementById('ctx').onchange = e => { if (ctxLayer) ctxLayer.show = e.target.checked; };
 
 // 100 km exploration-zone ring (great-circle offsets on the Mars sphere)
 const ring = [];
