@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jezero Smoke Test</title>
+<script>window.CESIUM_BASE_URL = 'https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/';</script>
+<script src="https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/Cesium.js"></script>
+<link href="https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+<style>
+  html, body, #c { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
+  #panel { position: absolute; top: 10px; left: 10px; max-width: 330px; padding: 10px 12px; border-radius: 8px;
+           background: rgba(18, 18, 26, .88); color: #eee; font-size: 13px; line-height: 1.45; }
+  #panel h1 { font-size: 15px; margin: 0 0 4px; }
+  #panel button { margin: 6px 4px 0 0; padding: 4px 10px; }
+  #status { color: #9cf; }
+  #panel small { color: #aaa; display: block; margin-top: 6px; }
+  .sw { display: inline-block; width: 10px; height: 10px; border: 2px solid; margin-right: 4px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+<div id="c"></div>
+<div id="panel">
+  <h1>Jezero smoke test</h1>
+  <div id="status">Loading…</div>
+  <button id="globe">Globe</button><button id="jezero">Jezero</button>
+  <div style="margin-top:6px">Vertical exaggeration <b id="exv">3</b>×
+    <input id="ex" type="range" min="1" max="10" step="0.5" value="3" style="width:100%"></div>
+  <div><span class="sw" style="border-color:#ffd400"></span>100 km exploration zone</div>
+  <div><span class="sw" style="border-color:#3cf"></span>DEM coverage (1° × 1°)</div>
+  <small>Terrain: MGS MOLA MEGDR 128 px/deg (463 m), NASA PDS Geosciences Node.
+    Heights are relative to the MOLA areoid, drawn on the Mars ellipsoid, so absolute heights are approximate.
+    Outside the DEM box the surface is a flat placeholder, not data. No Cesium ion content is used.</small>
+</div>
+<script type="module">
+import { fromArrayBuffer } from 'https://cdn.jsdelivr.net/npm/geotiff@3.0.5/+esm';
+
+const C = window.Cesium;
+const statusEl = document.getElementById('status');
+const status = (t, err) => { statusEl.textContent = t; statusEl.style.color = err ? '#f88' : '#9cf'; console.log('[smoke]', t); };
+window.addEventListener('error', e => status('Error: ' + e.message, true));
+window.addEventListener('unhandledrejection', e => status('Error: ' + (e.reason?.message || e.reason), true));
+
+// Bounds from poc-qgis/README.md (planetocentric, east-positive)
+const BOX = { w: 77.1015625, e: 78.1015625, s: 17.90625, n: 18.90625 };
+const SITE = { lon: 77.6, lat: 18.4 };
+const R_MARS = 3396190;
+
+async function readTif(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  const tif = await fromArrayBuffer(await res.arrayBuffer());
+  const img = await tif.getImage();
+  const [band] = await img.readRasters();
+  return { data: band, w: img.getWidth(), h: img.getHeight() };
+}
+
+// Devang's POC files, read in place; serve the repo root so this path resolves
+const DATA = '../../poc-qgis/';
+const [dem, hs] = await Promise.all([readTif(DATA + 'jezero_dem_poc.tif'), readTif(DATA + 'jezero_hillshade_poc.tif')]);
+let min = Infinity, max = -Infinity, sum = 0;
+for (const v of dem.data) { if (v < min) min = v; if (v > max) max = v; sum += v; }
+const mean = sum / dem.data.length;
+
+// Bilinear sample at pixel centres, clamped to the box edge
+function sampleDem(lon, lat) {
+  const fx = (lon - BOX.w) / (BOX.e - BOX.w) * dem.w - 0.5;
+  const fy = (BOX.n - lat) / (BOX.n - BOX.s) * dem.h - 0.5;
+  const cx = Math.min(Math.max(fx, 0), dem.w - 1), cy = Math.min(Math.max(fy, 0), dem.h - 1);
+  const x0 = Math.floor(cx), y0 = Math.floor(cy);
+  const x1 = Math.min(x0 + 1, dem.w - 1), y1 = Math.min(y0 + 1, dem.h - 1);
+  const tx = cx - x0, ty = cy - y0, g = (x, y) => dem.data[y * dem.w + x];
+  return (g(x0, y0) * (1 - tx) + g(x1, y0) * tx) * (1 - ty) + (g(x0, y1) * (1 - tx) + g(x1, y1) * tx) * ty;
+}
+
+// Inside the box: DEM. Within 0.3° outside: fade to the DEM mean. Beyond: flat placeholder at the mean.
+const FADE = 0.3;
+function height(lon, lat) {
+  const dx = Math.max(BOX.w - lon, 0, lon - BOX.e), dy = Math.max(BOX.s - lat, 0, lat - BOX.n);
+  const d = Math.hypot(dx, dy);
+  if (d >= FADE) return mean;
+  const t = d / FADE;
+  return sampleDem(lon, lat) * (1 - t) + mean * t;
+}
+
+const ell = C.Ellipsoid.MARS;
+C.Ellipsoid.default = ell;
+const tiling = new C.GeographicTilingScheme({ ellipsoid: ell });
+const N = 65;
+const terrainProvider = new C.CustomHeightmapTerrainProvider({
+  width: N, height: N, tilingScheme: tiling, ellipsoid: ell,
+  credit: 'MOLA MEGDR, NASA PDS',
+  callback: (x, y, level) => {
+    const r = tiling.tileXYToRectangle(x, y, level);
+    const W = C.Math.toDegrees(r.west), E = C.Math.toDegrees(r.east);
+    const S = C.Math.toDegrees(r.south), Nn = C.Math.toDegrees(r.north);
+    const out = new Float32Array(N * N);
+    for (let j = 0; j < N; j++) {
+      const lat = Nn - (Nn - S) * j / (N - 1);
+      for (let i = 0; i < N; i++) out[j * N + i] = height(W + (E - W) * i / (N - 1), lat);
+    }
+    return out;
+  },
+});
+
+const viewer = new C.Viewer('c', {
+  globe: new C.Globe(ell),
+  skyAtmosphere: new C.SkyAtmosphere(ell),
+  terrainProvider,
+  baseLayer: false,
+  baseLayerPicker: false,
+  geocoder: false,
+  timeline: false,
+  animation: false,
+  homeButton: false,
+  navigationHelpButton: false,
+  sceneModePicker: true,
+});
+const scene = viewer.scene;
+scene.globe.baseColor = C.Color.fromCssColorString('#7a4a33');
+scene.verticalExaggeration = 3;
+
+// Drape: rainbow elevation ramp multiplied by the hillshade
+const STOPS = [[0, [40, 40, 160]], [0.2, [0, 140, 230]], [0.4, [0, 190, 120]], [0.6, [230, 220, 40]],
+               [0.8, [230, 110, 30]], [1, [200, 40, 40]]];
+function ramp(t) {
+  for (let k = 1; k < STOPS.length; k++) {
+    if (t <= STOPS[k][0]) {
+      const [t0, a] = STOPS[k - 1], [t1, b] = STOPS[k], u = (t - t0) / (t1 - t0);
+      return a.map((c, i) => c + (b[i] - c) * u);
+    }
+  }
+  return STOPS[STOPS.length - 1][1];
+}
+// 1 px transparent border, so Cesium's clamp-to-edge sampling outside the box is transparent
+const cv = document.createElement('canvas');
+cv.width = dem.w + 2; cv.height = dem.h + 2;
+const ctx = cv.getContext('2d');
+const img = ctx.createImageData(dem.w, dem.h);
+for (let k = 0; k < dem.data.length; k++) {
+  const rgb = ramp((dem.data[k] - min) / (max - min));
+  const shade = Math.min(1.25, 0.25 + hs.data[k] / 255);
+  for (let c = 0; c < 3; c++) img.data[4 * k + c] = Math.min(255, rgb[c] * shade);
+  img.data[4 * k + 3] = 255;
+}
+ctx.putImageData(img, 1, 1);
+const px = (BOX.e - BOX.w) / dem.w, py = (BOX.n - BOX.s) / dem.h;
+viewer.imageryLayers.addImageryProvider(new C.SingleTileImageryProvider({
+  url: cv.toDataURL(), rectangle: C.Rectangle.fromDegrees(BOX.w - px, BOX.s - py, BOX.e + px, BOX.n + py),
+  tileWidth: cv.width, tileHeight: cv.height, ellipsoid: ell,
+}));
+
+// 100 km exploration-zone ring (great-circle offsets on the Mars sphere)
+const ring = [];
+const lat1 = C.Math.toRadians(SITE.lat), lon1 = C.Math.toRadians(SITE.lon), ang = 100e3 / R_MARS;
+for (let b = 0; b <= 360; b += 3) {
+  const br = C.Math.toRadians(b);
+  const lat2 = Math.asin(Math.sin(lat1) * Math.cos(ang) + Math.cos(lat1) * Math.sin(ang) * Math.cos(br));
+  const lon2 = lon1 + Math.atan2(Math.sin(br) * Math.sin(ang) * Math.cos(lat1), Math.cos(ang) - Math.sin(lat1) * Math.sin(lat2));
+  ring.push(C.Math.toDegrees(lon2), C.Math.toDegrees(lat2));
+}
+viewer.entities.add({ polyline: { positions: C.Cartesian3.fromDegreesArray(ring, ell), width: 3,
+  material: C.Color.fromCssColorString('#ffd400'), clampToGround: true } });
+viewer.entities.add({ polyline: { positions: C.Cartesian3.fromDegreesArray(
+  [BOX.w, BOX.s, BOX.e, BOX.s, BOX.e, BOX.n, BOX.w, BOX.n, BOX.w, BOX.s], ell), width: 2,
+  material: C.Color.fromCssColorString('#33ccff'), clampToGround: true } });
+viewer.entities.add({ position: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, 0, ell),
+  point: { pixelSize: 8, color: C.Color.WHITE, heightReference: C.HeightReference.CLAMP_TO_GROUND,
+           disableDepthTestDistance: Number.POSITIVE_INFINITY },
+  label: { text: 'Jezero', font: '14px sans-serif', pixelOffset: new C.Cartesian2(0, -18),
+           heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY } });
+
+const goGlobe = () => viewer.camera.flyTo({ destination: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, 12e6, ell), duration: 2 });
+const goJezero = () => viewer.camera.flyTo({
+  destination: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat - 1.25, 45000, ell),
+  orientation: { heading: 0, pitch: C.Math.toRadians(-30), roll: 0 }, duration: 2 });
+document.getElementById('globe').onclick = goGlobe;
+document.getElementById('jezero').onclick = goJezero;
+document.getElementById('ex').oninput = e => {
+  scene.verticalExaggeration = +e.target.value;
+  document.getElementById('exv').textContent = e.target.value;
+};
+
+viewer.camera.setView({ destination: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, 12e6, ell) });
+setTimeout(goJezero, 1500);
+status(`DEM ${dem.w}×${dem.h} loaded, ${min.toFixed(0)} to ${max.toFixed(0)} m. Cesium ${C.VERSION}.`);
+window.smoke = { viewer, dem: { min, max, mean } };
+</script>
+</body>
+</html>
