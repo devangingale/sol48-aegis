@@ -2,7 +2,8 @@
 
 Session: Samruddhi (`sam-k26`) with Claude Code. Area: `frontend/` (Map + 3D).
 `main` is unchanged at `e6a66b5`. The smoke test is committed on the local branch
-`frontend/cesium-jezero-smoke`, open as PR #4, along with this file. `poc-qgis/` is untracked.
+`frontend/cesium-jezero-smoke`, pushed, along with this file. It is a smoke test / POC branch,
+kept off `main` on purpose; PR #4 was opened and then closed unmerged. `poc-qgis/` is untracked.
 
 ## Local setup done
 - Cloned `devangingale/sol48-aegis` into this folder.
@@ -55,7 +56,7 @@ Verified in Chrome: 3D crater relief, overhead ring + box, full globe, 2D mode, 
 Network: 2 requests to the local server (the GeoTIFFs), 33 to `cdn.jsdelivr.net` (library code), 0 to Cesium ion.
 
 **Where it is:** `frontend/cesium-jezero-smoke/` on branch `frontend/cesium-jezero-smoke`
-(commit `6fbbd48`), pushed, PR #4: https://github.com/devangingale/sol48-aegis/pull/4. It reads `../../poc-qgis/`, so serve the repo root:
+(commit `6fbbd48`), pushed; no open PR. It reads `../../poc-qgis/`, so serve the repo root:
 `python3 -m http.server 8765 --bind 127.0.0.1`, then open
 `http://127.0.0.1:8765/frontend/cesium-jezero-smoke/`. Re-verified in Chrome from this location.
 
@@ -72,7 +73,8 @@ Network: 2 requests to the local server (the GeoTIFFs), 33 to `cdn.jsdelivr.net`
 1. Approve the decisions above, then add them to the `AGENTS.md` Decision log.
 2. Devang: push or relocate `poc-qgis/`; deliver site data covering 200 × 200 km per site.
 3. Pick the final list of sites (Jezero is one).
-4. A human reviews and merges PR #4; delete the branch after merge. Later: bundle CesiumJS via npm.
+4. Keep iterating on `frontend/cesium-jezero-smoke`; open a new PR to `main` only when the demo
+   is ready. This is a deliberate exception to the ~4 hour branch rule. Later: bundle CesiumJS via npm.
    The page needs `poc-qgis/` on `main` to work for others.
 5. Find NASA-sourced global layers (MOLA global DEM, Viking colour mosaic) and a Mars-aware tiler.
 6. Fill in section 2 of `prds/rough-scope.md` (draft exists from this session; not committed).
