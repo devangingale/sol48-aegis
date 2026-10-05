@@ -3,45 +3,294 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Jezero Smoke Test</title>
+<title>Jezero Terrain Viewer</title>
 <script>window.CESIUM_BASE_URL = 'https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/';</script>
 <script src="https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/Cesium.js"></script>
 <link href="https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
 <style>
-  html, body, #c { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
-  #panel { position: absolute; top: 10px; left: 10px; max-width: 330px; padding: 10px 12px; border-radius: 8px;
-           background: rgba(18, 18, 26, .88); color: #eee; font-size: 13px; line-height: 1.45; }
-  #panel h1 { font-size: 15px; margin: 0 0 4px; }
-  #panel button { margin: 6px 4px 0 0; padding: 4px 10px; }
-  #status { color: #9cf; }
-  #panel small { color: #aaa; display: block; margin-top: 6px; }
-  .sw { display: inline-block; width: 10px; height: 10px; border: 2px solid; margin-right: 4px; vertical-align: -1px; }
+  :root {
+    --panel: rgba(13, 16, 22, .92);
+    --panel-2: rgba(255, 255, 255, .04);
+    --line: rgba(255, 255, 255, .09);
+    --text: #e6e9ef;
+    --muted: #8d95a5;
+    --accent: #4cc3ff;
+    --zone: #ffd400;
+    --dem: #33ccff;
+    --ctx: #ffffff;
+    --pick: #ff8a3d;
+    --err: #ff6b6b;
+    --src-bg: rgba(61, 220, 151, .14); --src: #3ddc97;
+    --der-bg: rgba(178, 140, 255, .16); --der: #b28cff;
+    --ovl-bg: rgba(255, 212, 0, .13);  --ovl: #ffd400;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body, #c { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000;
+                   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text); }
+  button { font: inherit; color: inherit; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+          box-shadow: 0 8px 28px rgba(0, 0, 0, .45); backdrop-filter: blur(6px); }
+
+  /* Top bar */
+  #top { position: absolute; top: 0; left: 0; right: 0; min-height: 48px; display: flex; flex-wrap: wrap;
+         align-items: center; gap: 10px 16px; padding: 6px 14px; background: var(--panel);
+         border-bottom: 1px solid var(--line); z-index: 5; }
+  #brand { display: flex; flex-direction: column; line-height: 1.15; margin-right: auto; }
+  #brand b { font-size: 14px; letter-spacing: .04em; }
+  #brand span { color: var(--muted); font-size: 11.5px; }
+  .group { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .group button { background: transparent; border: 0; border-right: 1px solid var(--line); padding: 6px 11px;
+                  cursor: pointer; }
+  .group button:last-child { border-right: 0; }
+  .group button:hover { background: var(--panel-2); }
+  .group button.on { background: rgba(76, 195, 255, .18); color: var(--accent); }
+  #explore { background: var(--accent); color: #04121c; border: 0; border-radius: 8px; padding: 6px 14px;
+             font-weight: 600; cursor: pointer; }
+  #explore:hover { filter: brightness(1.1); }
+  #status { font: 11.5px var(--mono); color: var(--muted); max-width: 340px; white-space: nowrap;
+            overflow: hidden; text-overflow: ellipsis; }
+  #status.err { color: var(--err); white-space: normal; }
+
+  /* Left panel */
+  #left { position: absolute; top: calc(var(--top-h, 48px) + 12px); left: 12px; width: 300px; max-width: calc(100vw - 24px);
+          max-height: calc(100% - var(--top-h, 48px) - 92px); overflow: auto; z-index: 4; }
+  details.sec { border-bottom: 1px solid var(--line); }
+  details.sec:last-child { border-bottom: 0; }
+  details.sec > summary { list-style: none; cursor: pointer; padding: 10px 14px; font-size: 11px; font-weight: 700;
+                          letter-spacing: .1em; text-transform: uppercase; color: var(--muted); display: flex; }
+  details.sec > summary::-webkit-details-marker { display: none; }
+  details.sec > summary::after { content: "▾"; margin-left: auto; transition: transform .15s; }
+  details.sec:not([open]) > summary::after { transform: rotate(-90deg); }
+  .body { padding: 0 14px 12px; }
+
+  .layer { display: grid; grid-template-columns: 18px 14px 1fr; gap: 2px 8px; align-items: start; padding: 7px 0;
+           border-top: 1px solid var(--line); }
+  .layer:first-child { border-top: 0; }
+  .layer input { margin: 2px 0 0; accent-color: var(--accent); }
+  .layer .sw { width: 14px; height: 14px; border-radius: 3px; margin-top: 2px; }
+  .layer .name { font-weight: 600; }
+  .layer .meta { grid-column: 3; color: var(--muted); font-size: 11.5px; }
+  .layer.disabled { opacity: .5; }
+  .badge { display: inline-block; font: 600 9.5px/1 var(--mono); letter-spacing: .06em; padding: 3px 5px;
+           border-radius: 4px; vertical-align: 1px; margin-left: 4px; }
+  .b-src { background: var(--src-bg); color: var(--src); }
+  .b-der { background: var(--der-bg); color: var(--der); }
+  .b-ovl { background: var(--ovl-bg); color: var(--ovl); }
+
+  .exrow { display: flex; align-items: baseline; justify-content: space-between; }
+  #exv { font: 600 16px var(--mono); color: var(--accent); }
+  #ex { width: 100%; accent-color: var(--accent); margin: 6px 0 2px; }
+  .ticks { display: flex; justify-content: space-between; color: var(--muted); font: 10.5px var(--mono); }
+  .note { color: var(--muted); font-size: 11.5px; margin-top: 8px; }
+  .link { background: none; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; cursor: pointer;
+          font-size: 11.5px; color: var(--muted); }
+  .link:hover { color: var(--text); }
+
+  .legend-bar { height: 12px; border-radius: 3px; border: 1px solid var(--line); }
+  .legend-ticks { display: flex; justify-content: space-between; font: 10.5px var(--mono); color: var(--muted);
+                  margin-top: 3px; }
+  .hs-bar { height: 10px; border-radius: 3px; background: linear-gradient(to right, #1a1a1a, #9a9a9a, #f0f0f0);
+            border: 1px solid var(--line); }
+  .lg-h { font-weight: 600; margin: 10px 0 4px; }
+  .lg-h:first-child { margin-top: 0; }
+  .sym { display: grid; grid-template-columns: 22px 1fr; gap: 4px 8px; align-items: center; margin-top: 4px; }
+  .line { height: 0; border-top: 3px solid; }
+  .line.thin { border-top-width: 2px; }
+  .line.dash { border-top-style: dashed; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; justify-self: center; }
+
+  /* Right cards */
+  #right { position: absolute; top: calc(var(--top-h, 48px) + 12px); right: 12px; width: 300px; max-width: calc(100vw - 24px);
+           display: flex; flex-direction: column; gap: 10px; z-index: 4; max-height: calc(100% - 150px); overflow: auto; }
+  .info { padding: 12px 14px; }
+  .info h2 { font-size: 15px; margin: 0; }
+  .info .sub { color: var(--muted); font-size: 11.5px; margin-bottom: 8px; }
+  .info .hd { display: flex; align-items: start; gap: 8px; }
+  .info .x { margin-left: auto; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px;
+             line-height: 1; padding: 0 2px; }
+  .info .x:hover { color: var(--text); }
+  dl { display: grid; grid-template-columns: 112px 1fr; gap: 5px 10px; margin: 0; }
+  dt { color: var(--muted); font-size: 11.5px; }
+  dd { margin: 0; font: 12px var(--mono); }
+  dd small { display: block; font: 11px system-ui, sans-serif; color: var(--muted); }
+  .kicker { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+            margin: 10px 0 5px; padding-top: 8px; border-top: 1px solid var(--line); }
+  [hidden] { display: none !important; }
+
+  /* Scale and compass */
+  #scale { position: absolute; left: 12px; bottom: 30px; padding: 6px 10px; z-index: 4; font: 11px var(--mono); }
+  #scalebar { height: 6px; border: 2px solid var(--text); border-top: 0; margin-top: 3px; }
+  #scale .cap { color: var(--muted); font: 10px system-ui, sans-serif; }
+  #compass { position: absolute; right: 12px; bottom: 44px; width: 56px; height: 56px; border-radius: 50%;
+             z-index: 4; cursor: pointer; display: grid; place-items: center; padding: 0; }
+  #compass svg { width: 44px; height: 44px; transition: transform .05s linear; }
+  #compass:hover { border-color: var(--accent); }
+
+  /* Tour caption */
+  #tour { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%);
+          width: min(580px, calc(100vw - 24px)); padding: 12px 16px; z-index: 6; }
+  #tour .step { font: 600 10.5px var(--mono); letter-spacing: .08em; color: var(--accent); }
+  #tour h3 { margin: 2px 0 4px; font-size: 15px; }
+  #tour p { margin: 0; color: #c9ced8; }
+  #tour .ctl { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+  #tour .ctl button { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px;
+                      cursor: pointer; }
+  #tour .dots { display: flex; gap: 5px; margin-left: auto; }
+  #tour .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+  #tour .dots i.on { background: var(--accent); }
+
+  /* Cesium chrome */
+  .cesium-viewer-bottom { left: 12px; bottom: 4px; }
+  .cesium-viewer-toolbar { display: none; }
+  .cesium-viewer-fullscreenContainer { bottom: 4px; right: 4px; }
+
+  @media (max-width: 720px) {
+    #left { width: calc(100vw - 24px); max-height: 40%; }
+    #right { top: auto; bottom: 110px; width: calc(100vw - 24px); max-height: 40%; }
+    #status { display: none; }
+  }
 </style>
 </head>
 <body>
 <div id="c"></div>
-<div id="panel">
-  <h1>Jezero smoke test</h1>
-  <div id="status">Loading…</div>
-  <button id="globe">Globe</button><button id="jezero">Jezero</button>
-  <div style="margin-top:6px">Vertical exaggeration <b id="exv">3</b>×
-    <input id="ex" type="range" min="1" max="10" step="0.5" value="3" style="width:100%"></div>
-  <div><span class="sw" style="border-color:#ffd400"></span>100 km exploration zone</div>
-  <div><span class="sw" style="border-color:#3cf"></span>DEM coverage (1° × 1°)</div>
-  <div><label><input id="ctx" type="checkbox" checked> CTX 6 m imagery</label>
-    <span id="ctxinfo" style="color:#aaa"></span></div>
-  <small>Imagery: MRO Context Camera (CTX) 6 m, Mars 2020 TRN orthomosaic (USGS Astrogeology for NASA),
-    covers 32 × 30 km of western Jezero and the delta. Fetch with <code>fetch-ctx.sh</code>.<br>
-    Terrain: MGS MOLA MEGDR 128 px/deg (463 m), NASA PDS Geosciences Node.
-    Heights are relative to the MOLA areoid, drawn on the Mars ellipsoid, so absolute heights are approximate.
-    Outside the DEM box the surface is a flat placeholder, not data. No Cesium ion content is used.</small>
+
+<header id="top">
+  <div id="brand"><b>SOL 48 · AEGIS</b><span>Jezero crater · terrain viewer (demo)</span></div>
+  <div class="group" role="group" aria-label="Camera">
+    <button id="b-reset" title="Return to the default Jezero view, north up">Reset</button>
+    <button id="b-globe" title="Whole-planet view">Globe</button>
+    <button id="b-jezero" title="Fly to Jezero">Jezero</button>
+  </div>
+  <div class="group" role="group" aria-label="Scene mode">
+    <button id="b-2d">2D</button>
+    <button id="b-3d" class="on">3D</button>
+  </div>
+  <button id="explore">Explore Jezero ▸</button>
+  <div id="status" role="status">Loading data…</div>
+</header>
+
+<aside id="left" class="card">
+  <details class="sec" open>
+    <summary>Layers</summary>
+    <div class="body" id="layers">
+      <label class="layer">
+        <input type="checkbox" id="l-terrain" checked>
+        <span class="sw" style="background:linear-gradient(135deg,#6b6b6b,#d0d0d0)"></span>
+        <span class="name">MOLA terrain <span class="badge b-src">SOURCE</span></span>
+        <span class="meta">3D relief from MGS MOLA MEGDR, 463 m/px (NASA PDS). Outside the DEM box: flat placeholder.</span>
+      </label>
+      <label class="layer">
+        <input type="checkbox" id="l-elev" checked>
+        <span class="sw" id="elev-sw"></span>
+        <span class="name">Elevation + hillshade <span class="badge b-der">DERIVED</span></span>
+        <span class="meta">Colour from MOLA elevation, shaded by a hillshade computed from the same DEM.</span>
+      </label>
+      <label class="layer" id="row-ctx">
+        <input type="checkbox" id="l-ctx" checked>
+        <span class="sw" style="background:linear-gradient(135deg,#3a3a3a,#bdbdbd)"></span>
+        <span class="name">CTX imagery ~6 m <span class="badge b-src">SOURCE</span></span>
+        <span class="meta" id="ctx-meta">MRO Context Camera orthomosaic (USGS for Mars 2020).</span>
+      </label>
+      <label class="layer">
+        <input type="checkbox" id="l-cov" checked>
+        <span class="sw" style="border:2px solid var(--dem)"></span>
+        <span class="name">DEM &amp; CTX coverage <span class="badge b-ovl">OVERLAY</span></span>
+        <span class="meta">Outlines: MOLA crop (cyan), CTX footprint (white, dashed).</span>
+      </label>
+      <label class="layer">
+        <input type="checkbox" id="l-zone" checked>
+        <span class="sw" style="border:2px solid var(--zone);border-radius:50%"></span>
+        <span class="name">Exploration zone <span class="badge b-ovl">OVERLAY</span></span>
+        <span class="meta">100 km radius around the site marker.</span>
+      </label>
+    </div>
+  </details>
+
+  <details class="sec" open>
+    <summary>Vertical exaggeration</summary>
+    <div class="body">
+      <div class="exrow"><span id="exv">3.0×</span> <button class="link" id="ex-true">True scale (1×)</button></div>
+      <input id="ex" type="range" min="1" max="10" step="0.5" value="3" aria-label="Vertical exaggeration">
+      <div class="ticks"><span>1×</span><span>5×</span><span>10×</span></div>
+      <div class="note">Visual only. Elevation readouts always show true MOLA values.</div>
+    </div>
+  </details>
+
+  <details class="sec" open>
+    <summary>Legend</summary>
+    <div class="body">
+      <div class="lg-h">Elevation colour <span class="badge b-der">DERIVED</span></div>
+      <div class="legend-bar" id="lg-bar"></div>
+      <div class="legend-ticks" id="lg-ticks"></div>
+      <div class="note" style="margin-top:4px">Metres, relative to the MOLA areoid. Range is this 1° crop only.</div>
+
+      <div class="lg-h">Hillshade <span class="badge b-der">DERIVED</span></div>
+      <div class="hs-bar"></div>
+      <div class="legend-ticks"><span>shadow</span><span>lit</span></div>
+      <div class="note" style="margin-top:4px">Brightness simulates sunlight from the NW (azimuth 315°, altitude 45°)
+        to make slopes readable. Not observed brightness.</div>
+
+      <div class="lg-h">CTX imagery <span class="badge b-src">SOURCE</span></div>
+      <div class="note" style="margin-top:0">Greyscale visible-light brightness of the real surface, 6 m/px.
+        Covers the elevation colours where present. Not elevation.</div>
+
+      <div class="lg-h">Symbols</div>
+      <div class="sym">
+        <span class="line" style="border-color:var(--zone)"></span><span>Exploration zone, 100 km radius</span>
+        <span class="line thin" style="border-color:var(--dem)"></span><span>MOLA DEM crop extent</span>
+        <span class="line thin dash" style="border-color:var(--ctx)"></span><span>CTX footprint</span>
+        <span class="dot" style="background:#fff"></span><span>Site marker (click for details)</span>
+        <span class="dot" style="background:var(--pick)"></span><span>Inspected point</span>
+      </div>
+    </div>
+  </details>
+</aside>
+
+<div id="right">
+  <section class="card info" id="site" hidden>
+    <div class="hd"><div><h2>Jezero crater</h2><div class="sub">Site marker · approximate crater centre</div></div>
+      <button class="x" data-close="site" aria-label="Close">×</button></div>
+    <dl id="site-dl"></dl>
+  </section>
+  <section class="card info" id="insp" hidden>
+    <div class="hd"><div><h2>Terrain inspector</h2><div class="sub">Clicked point</div></div>
+      <button class="x" data-close="insp" aria-label="Close">×</button></div>
+    <dl id="insp-dl"></dl>
+  </section>
 </div>
+
+<div id="scale" class="card" hidden><div id="scale-label">—</div><div id="scalebar"></div>
+  <div class="cap">at view centre</div></div>
+<button id="compass" class="card" title="Compass: click to turn north up" aria-label="North up">
+  <svg viewBox="-22 -22 44 44" id="needle" aria-hidden="true">
+    <circle r="20" fill="none" stroke="rgba(255,255,255,.15)"/>
+    <polygon points="0,-11 4.5,0 -4.5,0" fill="#ff6b6b"/>
+    <polygon points="0,11 4.5,0 -4.5,0" fill="#c9ced8"/>
+    <text x="0" y="-13" text-anchor="middle" font-size="7" font-weight="700" fill="#fff">N</text>
+  </svg>
+</button>
+
+<section id="tour" class="card" hidden aria-live="polite">
+  <div class="step" id="t-step"></div>
+  <h3 id="t-title"></h3>
+  <p id="t-text"></p>
+  <div class="ctl">
+    <button id="t-prev" aria-label="Previous viewpoint">◀</button>
+    <button id="t-play" aria-label="Pause">❚❚</button>
+    <button id="t-next" aria-label="Next viewpoint">▶</button>
+    <button id="t-exit">Exit</button>
+    <div class="dots" id="t-dots"></div>
+  </div>
+</section>
+
 <script type="module">
 import { fromArrayBuffer } from 'https://cdn.jsdelivr.net/npm/geotiff@3.0.5/+esm';
 
 const C = window.Cesium;
-const statusEl = document.getElementById('status');
-const status = (t, err) => { statusEl.textContent = t; statusEl.style.color = err ? '#f88' : '#9cf'; console.log('[smoke]', t); };
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+const status = (t, err) => { statusEl.textContent = t; statusEl.classList.toggle('err', !!err); console.log('[smoke]', t); };
 window.addEventListener('error', e => status('Error: ' + e.message, true));
 window.addEventListener('unhandledrejection', e => status('Error: ' + (e.reason?.message || e.reason), true));
 
@@ -113,6 +362,7 @@ const terrainProvider = new C.CustomHeightmapTerrainProvider({
     return out;
   },
 });
+const flatTerrain = new C.EllipsoidTerrainProvider({ ellipsoid: ell });
 
 const viewer = new C.Viewer('c', {
   globe: new C.Globe(ell),
@@ -125,11 +375,16 @@ const viewer = new C.Viewer('c', {
   animation: false,
   homeButton: false,
   navigationHelpButton: false,
-  sceneModePicker: true,
+  sceneModePicker: false,
+  infoBox: false,
+  selectionIndicator: false,
 });
 const scene = viewer.scene;
+const camera = viewer.camera;
 scene.globe.baseColor = C.Color.fromCssColorString('#7a4a33');
 scene.verticalExaggeration = 3;
+// Our click handler owns selection; drop Cesium's double-click-to-track
+viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
 
 // Drape: rainbow elevation ramp multiplied by the hillshade
 const STOPS = [[0, [40, 40, 160]], [0.2, [0, 140, 230]], [0.4, [0, 190, 120]], [0.6, [230, 220, 40]],
@@ -156,14 +411,13 @@ for (let k = 0; k < dem.data.length; k++) {
 }
 ctx.putImageData(img, 1, 1);
 const px = (BOX.e - BOX.w) / dem.w, py = (BOX.n - BOX.s) / dem.h;
-viewer.imageryLayers.addImageryProvider(new C.SingleTileImageryProvider({
+const elevLayer = viewer.imageryLayers.addImageryProvider(new C.SingleTileImageryProvider({
   url: cv.toDataURL(), rectangle: C.Rectangle.fromDegrees(BOX.w - px, BOX.s - py, BOX.e + px, BOX.n + py),
   tileWidth: cv.width, tileHeight: cv.height, ellipsoid: ell,
 }));
 
 // CTX texture on top. fetch-ctx.sh already added the 1 px transparent border, so the
 // rectangle is grown by one source pixel on each side.
-const ctxInfo = document.getElementById('ctxinfo');
 let ctxLayer = null;
 try {
   const qx = (CTX.e - CTX.w) / CTX_PX.w, qy = (CTX.n - CTX.s) / CTX_PX.h;
@@ -172,12 +426,12 @@ try {
     ellipsoid: ell, credit: 'CTX: NASA/JPL/MSSS, mosaic USGS Astrogeology',
   });
   ctxLayer = viewer.imageryLayers.addImageryProvider(provider);
-  ctxInfo.textContent = `(${CTX_PX.w}×${CTX_PX.h} px)`;
 } catch (e) {
-  ctxInfo.textContent = '(not found: run fetch-ctx.sh)';
-  document.getElementById('ctx').disabled = true;
+  $('ctx-meta').textContent = 'Not found. Run fetch-ctx.sh to download it.';
+  $('l-ctx').checked = false;
+  $('l-ctx').disabled = true;
+  $('row-ctx').classList.add('disabled');
 }
-document.getElementById('ctx').onchange = e => { if (ctxLayer) ctxLayer.show = e.target.checked; };
 
 // 100 km exploration-zone ring (great-circle offsets on the Mars sphere)
 const ring = [];
@@ -188,32 +442,306 @@ for (let b = 0; b <= 360; b += 3) {
   const lon2 = lon1 + Math.atan2(Math.sin(br) * Math.sin(ang) * Math.cos(lat1), Math.cos(ang) - Math.sin(lat1) * Math.sin(lat2));
   ring.push(C.Math.toDegrees(lon2), C.Math.toDegrees(lat2));
 }
-viewer.entities.add({ polyline: { positions: C.Cartesian3.fromDegreesArray(ring, ell), width: 3,
+const boxLine = b => C.Cartesian3.fromDegreesArray([b.w, b.s, b.e, b.s, b.e, b.n, b.w, b.n, b.w, b.s], ell);
+const zoneEnt = viewer.entities.add({ polyline: { positions: C.Cartesian3.fromDegreesArray(ring, ell), width: 3,
   material: C.Color.fromCssColorString('#ffd400'), clampToGround: true } });
-viewer.entities.add({ polyline: { positions: C.Cartesian3.fromDegreesArray(
-  [BOX.w, BOX.s, BOX.e, BOX.s, BOX.e, BOX.n, BOX.w, BOX.n, BOX.w, BOX.s], ell), width: 2,
+const demBoxEnt = viewer.entities.add({ polyline: { positions: boxLine(BOX), width: 2,
   material: C.Color.fromCssColorString('#33ccff'), clampToGround: true } });
-viewer.entities.add({ position: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, 0, ell),
-  point: { pixelSize: 8, color: C.Color.WHITE, heightReference: C.HeightReference.CLAMP_TO_GROUND,
-           disableDepthTestDistance: Number.POSITIVE_INFINITY },
-  label: { text: 'Jezero', font: '14px sans-serif', pixelOffset: new C.Cartesian2(0, -18),
+const ctxBoxEnt = viewer.entities.add({ polyline: { positions: boxLine(CTX), width: 2,
+  material: new C.PolylineDashMaterialProperty({ color: C.Color.WHITE, dashLength: 12 }), clampToGround: true } });
+const siteEnt = viewer.entities.add({ position: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, 0, ell),
+  point: { pixelSize: 10, color: C.Color.WHITE, outlineColor: C.Color.BLACK, outlineWidth: 2,
+           heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+  label: { text: 'Jezero', font: '600 14px system-ui, sans-serif', pixelOffset: new C.Cartesian2(0, -20),
+           outlineColor: C.Color.BLACK, outlineWidth: 3, style: C.LabelStyle.FILL_AND_OUTLINE,
+           heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY } });
+const pickEnt = viewer.entities.add({ show: false, position: C.Cartesian3.ZERO,
+  point: { pixelSize: 9, color: C.Color.fromCssColorString('#ff8a3d'), outlineColor: C.Color.BLACK, outlineWidth: 2,
+           heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY } });
+// Perseverance landing site, shown only during the guided tour (NASA-reported, rounded)
+const LANDING = { lon: 77.45, lat: 18.44 };
+const landingEnt = viewer.entities.add({ show: false, position: C.Cartesian3.fromDegrees(LANDING.lon, LANDING.lat, 0, ell),
+  point: { pixelSize: 9, color: C.Color.fromCssColorString('#4cc3ff'), outlineColor: C.Color.BLACK, outlineWidth: 2,
+           heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+  label: { text: 'Perseverance landing (≈)', font: '600 13px system-ui, sans-serif', pixelOffset: new C.Cartesian2(0, -18),
+           outlineColor: C.Color.BLACK, outlineWidth: 3, style: C.LabelStyle.FILL_AND_OUTLINE,
            heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY } });
 
-const goGlobe = () => viewer.camera.flyTo({ destination: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, 12e6, ell), duration: 2 });
-const goJezero = () => viewer.camera.flyTo({
-  destination: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat - 1.25, 45000, ell),
-  orientation: { heading: 0, pitch: C.Math.toRadians(-30), roll: 0 }, duration: 2 });
-document.getElementById('globe').onclick = goGlobe;
-document.getElementById('jezero').onclick = goJezero;
-document.getElementById('ex').oninput = e => {
-  scene.verticalExaggeration = +e.target.value;
-  document.getElementById('exv').textContent = e.target.value;
+// ---------- Helpers ----------
+const fmtLat = d => `${Math.abs(d).toFixed(4)}° ${d >= 0 ? 'N' : 'S'}`;
+const fmtLon = d => `${(((d % 360) + 360) % 360).toFixed(4)}° E`;
+const fmtM = m => `${Math.round(m).toLocaleString('en-US')} m`;
+const fmtDist = m => m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 1 : 2)} km` : `${Math.round(m)} m`;
+const inBox = (b, lon, lat) => lon >= b.w && lon <= b.e && lat >= b.s && lat <= b.n;
+// Ground size of a lat/lon box on the Mars sphere
+const boxKm = b => {
+  const latc = C.Math.toRadians((b.s + b.n) / 2);
+  return [R_MARS * C.Math.toRadians(b.e - b.w) * Math.cos(latc) / 1000, R_MARS * C.Math.toRadians(b.n - b.s) / 1000];
 };
+const surfaceDist = (lonA, latA, lonB, latB) => new C.EllipsoidGeodesic(
+  C.Cartographic.fromDegrees(lonA, latA), C.Cartographic.fromDegrees(lonB, latB), ell).surfaceDistance;
+const badge = (k, t) => `<span class="badge b-${k}">${t}</span>`;
 
-viewer.camera.setView({ destination: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, 12e6, ell) });
-setTimeout(goJezero, 1500);
-status(`DEM ${dem.w}×${dem.h} loaded, ${min.toFixed(0)} to ${max.toFixed(0)} m. Cesium ${C.VERSION}.`);
-window.smoke = { viewer, dem: { min, max, mean } };
+function pickCartesian(win) {
+  let p;
+  if (scene.mode === C.SceneMode.SCENE3D) {
+    const ray = camera.getPickRay(win);
+    if (ray) p = scene.globe.pick(ray, scene);
+  }
+  return p || camera.pickEllipsoid(win, ell);
+}
+function pickDeg(win) {
+  const p = pickCartesian(win);
+  if (!p) return null;
+  const c = C.Cartographic.fromCartesian(p, ell);
+  return c && { lon: C.Math.toDegrees(c.longitude), lat: C.Math.toDegrees(c.latitude) };
+}
+
+// ---------- Layers ----------
+const bind = (id, fn) => { const el = $(id); el.onchange = () => fn(el.checked); fn(el.checked); };
+bind('l-terrain', on => { viewer.terrainProvider = on ? terrainProvider : flatTerrain; });
+bind('l-elev', on => { elevLayer.show = on; });
+bind('l-ctx', on => { if (ctxLayer) ctxLayer.show = on; });
+bind('l-cov', on => { demBoxEnt.show = on; ctxBoxEnt.show = on; });
+bind('l-zone', on => { zoneEnt.show = on; });
+function setLayer(id, on) {
+  const el = $(id);
+  if (el.disabled || el.checked === on) return;
+  el.checked = on; el.onchange();
+}
+
+const [ctxEW, ctxNS] = boxKm(CTX), [demEW, demNS] = boxKm(BOX);
+if (ctxLayer) $('ctx-meta').textContent =
+  `MRO Context Camera orthomosaic (USGS for Mars 2020), 6 m/px, ${CTX_PX.w} × ${CTX_PX.h} px, ≈${ctxEW.toFixed(0)} × ${ctxNS.toFixed(0)} km.`;
+
+// ---------- Exaggeration ----------
+function setExag(v) {
+  scene.verticalExaggeration = v;
+  $('ex').value = v;
+  $('exv').textContent = `${(+v).toFixed(1)}×`;
+}
+$('ex').oninput = e => setExag(+e.target.value);
+$('ex-true').onclick = () => setExag(1);
+
+// ---------- Legend ----------
+const grad = STOPS.map(([t, [r, g, b]]) => `rgb(${r},${g},${b}) ${t * 100}%`).join(',');
+$('lg-bar').style.background = `linear-gradient(to right, ${grad})`;
+$('elev-sw').style.background = `linear-gradient(135deg, ${grad})`;
+$('lg-ticks').innerHTML = [min, (min + max) / 2, max].map(v => `<span>${Math.round(v)}</span>`).join('');
+
+// ---------- Site panel ----------
+const siteElev = sampleDem(SITE.lon, SITE.lat);
+$('site-dl').innerHTML = `
+  <dt>Latitude</dt><dd>${fmtLat(SITE.lat)}</dd>
+  <dt>Longitude</dt><dd>${fmtLon(SITE.lon)}</dd>
+  <dt>Elevation ${badge('src', 'MOLA')}</dt><dd>${fmtM(siteElev)}
+    <small>At the marker, bilinear between 463 m DEM posts. Relative to the MOLA areoid.</small></dd>
+  <div class="kicker" style="grid-column:1/-1">Terrain (DEM)</div>
+  <dt>Dataset</dt><dd>MGS MOLA MEGDR<small>NASA PDS Geosciences Node</small></dd>
+  <dt>Resolution</dt><dd>463 m/px<small>128 px/degree</small></dd>
+  <dt>Coverage</dt><dd>${BOX.w.toFixed(2)}–${BOX.e.toFixed(2)}° E<br>${BOX.s.toFixed(2)}–${BOX.n.toFixed(2)}° N
+    <small>1° × 1° crop, ≈${demEW.toFixed(0)} × ${demNS.toFixed(0)} km, ${dem.w} × ${dem.h} px</small></dd>
+  <dt>Elevation range</dt><dd>${fmtM(min)} to ${fmtM(max)}<small>Within this crop</small></dd>
+  <div class="kicker" style="grid-column:1/-1">Imagery (CTX)</div>
+  <dt>Dataset</dt><dd>MRO CTX orthomosaic<small>Mars 2020 TRN, USGS Astrogeology</small></dd>
+  <dt>Resolution</dt><dd>6 m/px<small>${CTX_PX.w} × ${CTX_PX.h} px</small></dd>
+  <dt>Coverage</dt><dd>${CTX.w.toFixed(2)}–${CTX.e.toFixed(2)}° E<br>${CTX.s.toFixed(2)}–${CTX.n.toFixed(2)}° N
+    <small>≈${ctxEW.toFixed(0)} × ${ctxNS.toFixed(0)} km${ctxLayer ? '' : ' · not loaded'}</small></dd>
+  <dt>Marker in CTX</dt><dd>${inBox(CTX, SITE.lon, SITE.lat) ? 'Yes' : 'No'}</dd>`;
+
+// ---------- Terrain inspector ----------
+function inspect(lon, lat) {
+  pickEnt.position = C.Cartesian3.fromDegrees(lon, lat, 0, ell);
+  pickEnt.show = true;
+  const inDem = inBox(BOX, lon, lat), inCtx = inBox(CTX, lon, lat);
+  const elev = inDem
+    ? `${fmtM(sampleDem(lon, lat))}<small>MOLA, bilinear between 463 m posts. Relative to the MOLA areoid.</small>`
+    : `—<small>No DEM data here. The surface shown is a flat placeholder.</small>`;
+  $('insp-dl').innerHTML = `
+    <dt>Latitude</dt><dd>${fmtLat(lat)}</dd>
+    <dt>Longitude</dt><dd>${fmtLon(lon)}</dd>
+    <dt>Elevation ${inDem ? badge('src', 'MOLA') : ''}</dt><dd>${elev}</dd>
+    <dt>From marker</dt><dd>${fmtDist(surfaceDist(SITE.lon, SITE.lat, lon, lat))}<small>Surface distance on the Mars ellipsoid</small></dd>
+    <dt>Data here</dt><dd>${[inDem && 'MOLA DEM', inCtx && ctxLayer && 'CTX 6 m'].filter(Boolean).join(' · ') || 'None'}</dd>`;
+  $('insp').hidden = false;
+}
+
+const handler = new C.ScreenSpaceEventHandler(scene.canvas);
+handler.setInputAction(e => {
+  const picked = scene.pick(e.position);
+  if (picked?.id === siteEnt) { $('site').hidden = false; return; }
+  const p = pickDeg(e.position);
+  if (p) inspect(p.lon, p.lat);
+}, C.ScreenSpaceEventType.LEFT_CLICK);
+handler.setInputAction(e => {
+  scene.canvas.style.cursor = scene.pick(e.endPosition)?.id === siteEnt ? 'pointer' : '';
+}, C.ScreenSpaceEventType.MOUSE_MOVE);
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => {
+  $(b.dataset.close).hidden = true;
+  if (b.dataset.close === 'insp') pickEnt.show = false;
+});
+
+// ---------- Camera ----------
+function setModeButtons() {
+  $('b-2d').classList.toggle('on', scene.mode === C.SceneMode.SCENE2D);
+  $('b-3d').classList.toggle('on', scene.mode === C.SceneMode.SCENE3D);
+}
+scene.morphComplete.addEventListener(setModeButtons);
+function ensure3D() {
+  if (scene.mode === C.SceneMode.SCENE3D) return Promise.resolve();
+  return new Promise(res => {
+    const off = scene.morphComplete.addEventListener(() => { off(); res(); });
+    scene.morphTo3D(1.0);
+  });
+}
+function fly(v, duration = 2.5) {
+  return new Promise(res => {
+    const dest = C.Cartesian3.fromDegrees(v.lon, v.lat, v.h, ell);
+    if (scene.mode === C.SceneMode.SCENE2D) {
+      camera.flyTo({ destination: dest, duration, complete: res, cancel: res });
+    } else {
+      camera.flyTo({ destination: dest, duration, complete: res, cancel: res,
+        orientation: { heading: C.Math.toRadians(v.heading || 0), pitch: C.Math.toRadians(v.pitch ?? -90), roll: 0 } });
+    }
+  });
+}
+const VIEW_JEZERO = { lon: SITE.lon, lat: SITE.lat - 1.25, h: 45000, heading: 0, pitch: -30 };
+const VIEW_JEZERO_2D = { lon: SITE.lon, lat: SITE.lat, h: 160000 };
+const VIEW_GLOBE = { lon: SITE.lon, lat: SITE.lat, h: 12e6, pitch: -90 };
+const goJezero = () => fly(scene.mode === C.SceneMode.SCENE2D ? VIEW_JEZERO_2D : VIEW_JEZERO);
+$('b-reset').onclick = async () => { stopTour(); await ensure3D(); fly(VIEW_JEZERO, 1.8); };
+$('b-globe').onclick = () => { stopTour(); fly(VIEW_GLOBE); };
+$('b-jezero').onclick = () => { stopTour(); goJezero(); };
+$('b-2d').onclick = () => { stopTour(); if (scene.mode !== C.SceneMode.SCENE2D) scene.morphTo2D(1.0); };
+$('b-3d').onclick = () => { stopTour(); ensure3D(); };
+
+// ---------- Compass and scale ----------
+const needle = $('needle');
+$('compass').onclick = () => {
+  const centre = pickCartesian(new C.Cartesian2(scene.canvas.clientWidth / 2, scene.canvas.clientHeight / 2));
+  if (scene.mode === C.SceneMode.SCENE3D && centre) {
+    const range = C.Cartesian3.distance(camera.positionWC, centre);
+    camera.flyToBoundingSphere(new C.BoundingSphere(centre, 0),
+      { offset: new C.HeadingPitchRange(0, camera.pitch, range), duration: 0.8 });
+  } else {
+    camera.setView({ orientation: { heading: 0, pitch: camera.pitch, roll: 0 } });
+  }
+};
+function niceBelow(x) {
+  const p = 10 ** Math.floor(Math.log10(x));
+  for (const m of [5, 2, 1]) if (m * p <= x) return m * p;
+  return p;
+}
+let lastScale = 0;
+scene.postRender.addEventListener(() => {
+  needle.style.transform = `rotate(${-C.Math.toDegrees(camera.heading)}deg)`;
+  const now = performance.now();
+  if (now - lastScale < 200) return;
+  lastScale = now;
+  const w = scene.canvas.clientWidth, h = scene.canvas.clientHeight;
+  const a = pickDeg(new C.Cartesian2(w / 2 - 50, h / 2)), b = pickDeg(new C.Cartesian2(w / 2 + 50, h / 2));
+  if (!a || !b) { $('scale').hidden = true; return; }
+  const mPerPx = surfaceDist(a.lon, a.lat, b.lon, b.lat) / 100;
+  if (!(mPerPx > 0)) { $('scale').hidden = true; return; }
+  const nice = niceBelow(mPerPx * 120);
+  $('scalebar').style.width = `${nice / mPerPx}px`;
+  $('scale-label').textContent = nice >= 1000 ? `${nice / 1000} km` : `${nice} m`;
+  $('scale').hidden = false;
+});
+
+// ---------- Explore Jezero ----------
+const STEPS = [
+  { title: 'Jezero crater in context', aim: { lon: 77.6, lat: 18.4, range: 110000, heading: 0, pitch: -35 },
+    text: `An impact crater about 45 km across on the western edge of Isidis Planitia. Relief comes from the MOLA
+           463 m DEM (NASA PDS), drawn with vertical exaggeration; colours encode elevation.` },
+  { title: 'Crater floor and rim', aim: { lon: 77.6, lat: 18.4, range: 42000, heading: 315, pitch: -18 },
+    text: `Looking north-west across the floor. In this 1° crop, MOLA elevations run from ${fmtM(min)} to
+           ${fmtM(max)} relative to the areoid. Shading is a hillshade derived from the same DEM.` },
+  { title: 'Western delta in CTX imagery', aim: { lon: 77.40, lat: 18.50, range: 20000, heading: 270, pitch: -35 },
+    layers: { 'l-ctx': true },
+    text: `The fan-shaped delta deposit on the crater's western side, seen in CTX 6 m imagery (MRO, mosaic by USGS
+           for Mars 2020). The relief under it is 463 m MOLA, so the delta's form here comes from the image, not the terrain.` },
+  { title: 'Perseverance landing area', aim: { lon: LANDING.lon, lat: LANDING.lat, range: 12000, heading: 0, pitch: -50 },
+    layers: { 'l-ctx': true }, landing: true,
+    text: `NASA's Perseverance rover landed near ${LANDING.lat.toFixed(2)}° N, ${LANDING.lon.toFixed(2)}° E on
+           18 February 2021 (NASA-reported, rounded). At 6 m/px, CTX shows the terrain; rover-scale detail would need HiRISE.` },
+  { title: 'Exploration zone and data coverage', aim: { lon: 77.6, lat: 18.4, range: 450000, heading: 0, pitch: -90 },
+    layers: { 'l-zone': true, 'l-cov': true },
+    text: `Yellow: the 100 km exploration zone. Cyan: the MOLA DEM crop (≈${demEW.toFixed(0)} × ${demNS.toFixed(0)} km).
+           White dashed: the CTX footprint (≈${ctxEW.toFixed(0)} × ${ctxNS.toFixed(0)} km). Outside the DEM the surface is a placeholder.` },
+];
+// Orbit-style flight that keeps a terrain point centred, whatever the exaggeration
+function flyAim(a, duration = 3) {
+  return new Promise(res => {
+    const h = $('l-terrain').checked ? height(a.lon, a.lat) * scene.verticalExaggeration : 0;
+    const target = C.Cartesian3.fromDegrees(a.lon, a.lat, h, ell);
+    camera.flyToBoundingSphere(new C.BoundingSphere(target, 0), {
+      offset: new C.HeadingPitchRange(C.Math.toRadians(a.heading), C.Math.toRadians(a.pitch), a.range),
+      duration, complete: res, cancel: res });
+  });
+}
+const DWELL = 7000;
+const tour = { on: false, i: 0, playing: true, timer: 0, saved: null, token: 0 };
+$('t-dots').innerHTML = STEPS.map(() => '<i></i>').join('');
+
+async function showStep(i) {
+  clearTimeout(tour.timer);
+  tour.i = (i + STEPS.length) % STEPS.length;
+  const s = STEPS[tour.i], token = ++tour.token;
+  $('t-step').textContent = `VIEWPOINT ${tour.i + 1} / ${STEPS.length}`;
+  $('t-title').textContent = s.title;
+  $('t-text').textContent = s.text.replace(/\s+/g, ' ');
+  [...$('t-dots').children].forEach((d, k) => d.classList.toggle('on', k === tour.i));
+  for (const [id, on] of Object.entries(s.layers || {})) setLayer(id, on);
+  landingEnt.show = !!s.landing;
+  await ensure3D();
+  await flyAim(s.aim, 3);
+  if (tour.on && tour.playing && token === tour.token) tour.timer = setTimeout(() => showStep(tour.i + 1), DWELL);
+}
+function startTour() {
+  if (tour.on) return;
+  tour.on = true; tour.playing = true;
+  tour.saved = ['l-terrain', 'l-elev', 'l-ctx', 'l-cov', 'l-zone'].map(id => [id, $(id).checked]);
+  $('t-play').textContent = '❚❚'; $('t-play').setAttribute('aria-label', 'Pause');
+  $('tour').hidden = false;
+  showStep(0);
+}
+function stopTour() {
+  if (!tour.on) return;
+  tour.on = false; tour.token++;
+  clearTimeout(tour.timer);
+  camera.cancelFlight();
+  landingEnt.show = false;
+  for (const [id, on] of tour.saved) setLayer(id, on);
+  $('tour').hidden = true;
+}
+$('explore').onclick = () => tour.on ? stopTour() : startTour();
+$('t-exit').onclick = stopTour;
+$('t-next').onclick = () => showStep(tour.i + 1);
+$('t-prev').onclick = () => showStep(tour.i - 1);
+$('t-play').onclick = () => {
+  tour.playing = !tour.playing;
+  $('t-play').textContent = tour.playing ? '❚❚' : '▶︎';
+  $('t-play').setAttribute('aria-label', tour.playing ? 'Pause' : 'Play');
+  clearTimeout(tour.timer);
+  if (tour.playing) tour.timer = setTimeout(() => showStep(tour.i + 1), DWELL / 2);
+};
+document.addEventListener('keydown', e => { if (e.key === 'Escape') stopTour(); });
+
+// ---------- Layout ----------
+// Panels sit below the top bar, which wraps to two rows on narrow screens
+const topBar = $('top');
+new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `${topBar.offsetHeight}px`))
+  .observe(topBar);
+// On narrow screens start with the panel sections collapsed so the map stays visible
+if (matchMedia('(max-width: 720px)').matches) document.querySelectorAll('details.sec').forEach(d => d.open = false);
+
+// ---------- Start ----------
+camera.setView({ destination: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, 12e6, ell) });
+setModeButtons();
+setTimeout(() => { if (!tour.on) goJezero(); }, 1500);
+status(`MOLA ${dem.w}×${dem.h} · CTX ${ctxLayer ? `${CTX_PX.w}×${CTX_PX.h}` : 'missing'} · Cesium ${C.VERSION}`);
+window.smoke = { viewer, dem: { min, max, mean }, inspect, startTour, stopTour, showStep, tour };
 </script>
 </body>
 </html>
