@@ -24,28 +24,34 @@ Needs `poc-qgis/jezero_dem_poc.tif` and `jezero_hillshade_poc.tif` (Devang's MOL
 
 ## Interface
 
-- **Top bar:** Reset (default Jezero view, north up, 3D), Globe, Jezero, 2D / 3D, and
-  **Explore Jezero**. The status text shows what loaded.
-- **Layers** (collapsible), each tagged by what it is:
-  - MOLA terrain — `SOURCE`. Toggling it off flattens the surface.
-  - Elevation + hillshade — `DERIVED` from the MOLA DEM.
-  - CTX imagery ~6 m — `SOURCE`.
-  - DEM & CTX coverage — `OVERLAY` outlines (MOLA crop cyan, CTX footprint white dashed).
-  - Exploration zone — `OVERLAY`, 100 km radius.
-- **Vertical exaggeration:** 1–10× slider and a "True scale (1×)" button. Visual only.
-- **Legend:** elevation colour bar with the crop's real min / mid / max, what the hillshade is, what
-  CTX shows, and the map symbols.
-- **Site panel:** click the Jezero marker. Latitude, longitude, MOLA elevation at the marker, DEM
-  and CTX datasets, resolutions and coverage.
-- **Terrain inspector:** click anywhere on the terrain. Latitude, longitude, MOLA elevation (or "no
-  DEM data" outside the crop), distance from the marker, and which datasets cover that point.
-- **Scale bar** (bottom left, measured at the view centre) and **compass** (bottom right; click to
-  turn north up). Cesium has neither built in; both are drawn here from camera picks.
-- **Explore Jezero:** 5 viewpoints with captions (context, floor and rim, western delta in CTX,
-  Perseverance landing area, exploration zone and coverage). Auto-advances every 7 s after each
-  flight; ◀ ❚❚ ▶, Exit or Esc. Exiting restores your layer settings.
+Layout follows the BAGIS Earth Engine app pattern (header, left control panel, map with
+Google-style controls). Its name, logo and Google branding are not reused, and the map is Mars data.
 
-On screens 720 px wide or less, the panel sections start collapsed.
+- **Header:** Sol 48 · AEGIS mark, and a search button that takes "lat, lon" in degrees, flies
+  there and opens the inspector.
+- **Left panel:**
+  - **View:** Camera (Jezero overview / whole planet) and Scene mode (3D globe / 2D map).
+  - **Terrain Configuration:** vertical exaggeration 1–10× and "True scale (1×)". Visual only.
+  - Data notes, then **Explore Jezero (Guided Tour)** in the framed run-style button.
+  - **Map Layers**, each tagged by what it is:
+    - MOLA terrain — `SOURCE`. Off flattens the surface.
+    - Elevation + hillshade — `DERIVED` from the MOLA DEM.
+    - CTX imagery ~6 m — `SOURCE`.
+    - DEM & CTX coverage — `OVERLAY` outlines.
+    - Exploration zone (100 km) — `OVERLAY`.
+  - **Legend:** elevation colour bar with the crop's real range, hillshade, CTX, map symbols.
+- **Map controls:**
+  - Top left: Navigate / Inspect tools, zoom in/out, reset (Jezero overview, north up, 3D), compass
+    (click for north up).
+  - Top right: **Elevation | CTX Imagery** switch (mirrors the CTX layer checkbox), full screen.
+  - Bottom right: scale bar, measured at the view centre.
+- **Cards on the map:** the site panel (click the Jezero marker) and the terrain inspector (click the
+  terrain in Inspect mode) with latitude, longitude, MOLA elevation, distance from the marker and
+  data coverage.
+- **Explore Jezero:** 5 viewpoints with captions. Auto-advances every 7 s after each flight;
+  ◀ ❚❚ ▶, Exit or Esc. Exiting restores your layer settings.
+
+Below 760 px wide, the panel stacks above the map.
 
 ## Source vs derived
 
