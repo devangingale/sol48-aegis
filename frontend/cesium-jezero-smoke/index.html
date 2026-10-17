@@ -80,6 +80,8 @@
   .layer .name { font-size: 16px; color: var(--ink); }
   .layer .meta { grid-column: 2; color: var(--muted); font-size: 12px; }
   .layer.disabled { opacity: .5; cursor: default; }
+  .layer.sub { margin-left: 26px; padding-top: 2px; }
+  .layer.sub .name { font-size: 14px; }
   .badge { display: inline-block; font: 700 9.5px/1 var(--mono); letter-spacing: .05em; padding: 3px 5px;
            border-radius: 3px; vertical-align: 2px; margin-left: 6px; }
   .b-src { background: var(--src-bg); color: var(--src); }
@@ -224,12 +226,15 @@
     <label class="layer" id="row-viking"><input type="checkbox" id="l-viking" checked>
       <span class="name">Viking colour mosaic (global)<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="viking-meta">Viking Orbiter colour images, MDIM 2.1. Streamed live from NASA Mars Trek; needs internet.</span></label>
-    <label class="layer"><input type="checkbox" id="l-elev" checked>
+    <label class="layer"><input type="checkbox" id="l-elev">
       <span class="name">Elevation + hillshade<span class="badge b-der">DERIVED</span></span>
       <span class="meta">Colour from MOLA elevation, shaded by a hillshade from the same DEM.</span></label>
     <label class="layer" id="row-ctx"><input type="checkbox" id="l-ctx" checked>
       <span class="name">CTX imagery ~6 m<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="ctx-meta">MRO Context Camera orthomosaic (USGS for Mars 2020).</span></label>
+    <label class="layer sub" id="row-ctx-colour"><input type="checkbox" id="l-ctx-colour" checked>
+      <span class="name">Colourise with Viking<span class="badge b-der">DERIVED</span></span>
+      <span class="meta" id="ctx-colour-meta">Hue from Viking (smoothed ~2 km), all detail from CTX; edges fade out over ~2.4 km. Off: the original greyscale.</span></label>
     <label class="layer"><input type="checkbox" id="l-cov" checked>
       <span class="name">DEM &amp; CTX coverage<span class="badge b-ovl">OVERLAY</span></span>
       <span class="meta">Outlines: MOLA crop (blue), CTX footprint (white, dashed).</span></label>
@@ -248,7 +253,9 @@
       <div class="legend-ticks"><span>shadow</span><span>lit</span></div>
       <div class="note">Simulated sunlight from the NW (azimuth 315°, altitude 45°). Not observed brightness.</div>
       <div class="lg-h">CTX imagery <span class="badge b-src">SOURCE</span></div>
-      <div class="note" style="margin-top:0">Greyscale visible-light brightness of the real surface, 6 m/px. Not elevation.</div>
+      <div class="note" style="margin-top:0">CTX is a single-band camera, so its images are greyscale: brightness of the real
+        surface, 6 m/px. "Colourise with Viking" adds hue from the much coarser Viking colour mosaic; that colour
+        is derived, not observed at 6 m. Not elevation.</div>
       <div class="lg-h">Symbols</div>
       <div class="sym">
         <span class="line" style="border-color:#ffd400"></span><span>Exploration zone, 100 km radius</span>
@@ -336,6 +343,7 @@ const R_MARS = 3396190;
 
 // CTX orthomosaic bounds in metres (gdalinfo), same Mars 2000 sphere equirectangular CRS as the DEM
 const CTX_URL = 'data/jezero_ctx_6m.webp';
+const CTX_COLOUR_URL = 'data/jezero_ctx_6m_colour.webp';
 const CTX_PX = { w: 5322, h: 5040 };  // source size, before the 1 px border
 const CTX_M = { ulx: 4573663.251, uly: 1109693.140, lrx: 4605595.251, lry: 1079453.140 };
 const m2deg = m => m / R_MARS * 180 / Math.PI;
@@ -500,15 +508,23 @@ const elevLayer = viewer.imageryLayers.addImageryProvider(new C.SingleTileImager
 
 // CTX texture on top. fetch-ctx.sh already added the 1 px transparent border, so the
 // rectangle is grown by one source pixel on each side.
-let ctxLayer = null;
-try {
+// Two versions: the original greyscale (fetch-ctx.sh) and a colourised, edge-feathered one
+// (colourise-ctx.sh). Both have the same footprint and border, so they share the rectangle.
+const ctxRect = (() => {
   const qx = (CTX.e - CTX.w) / CTX_PX.w, qy = (CTX.n - CTX.s) / CTX_PX.h;
-  const provider = await C.SingleTileImageryProvider.fromUrl(CTX_URL, {
-    rectangle: C.Rectangle.fromDegrees(CTX.w - qx, CTX.s - qy, CTX.e + qx, CTX.n + qy),
-    ellipsoid: ell, credit: 'CTX: NASA/JPL/MSSS, mosaic USGS Astrogeology',
-  });
-  ctxLayer = viewer.imageryLayers.addImageryProvider(provider);
-} catch (e) {
+  return C.Rectangle.fromDegrees(CTX.w - qx, CTX.s - qy, CTX.e + qx, CTX.n + qy);
+})();
+async function addCtx(url, credit) {
+  try {
+    const provider = await C.SingleTileImageryProvider.fromUrl(url, { rectangle: ctxRect, ellipsoid: ell, credit });
+    return viewer.imageryLayers.addImageryProvider(provider);
+  } catch (e) { return null; }
+}
+const ctxGreyLayer = await addCtx(CTX_URL, 'CTX: NASA/JPL/MSSS, mosaic USGS Astrogeology');
+const ctxColourLayer = await addCtx(CTX_COLOUR_URL,
+  'CTX: NASA/JPL/MSSS, mosaic USGS Astrogeology; colourised with Viking MDIM 2.1 (NASA/USGS)');
+const ctxLayer = ctxGreyLayer || ctxColourLayer;
+if (!ctxLayer) {
   $('ctx-meta').textContent = 'Not found. Run fetch-ctx.sh to download it.';
   $('l-ctx').checked = false;
   $('l-ctx').disabled = true;
@@ -584,7 +600,22 @@ const bind = (id, fn) => { const el = $(id); el.onchange = () => fn(el.checked);
 bind('l-terrain', on => { viewer.terrainProvider = on ? terrainProvider : flatTerrain; });
 bind('l-viking', on => { vikingLayer.show = on; });
 bind('l-elev', on => { elevLayer.show = on; });
-bind('l-ctx', on => { if (ctxLayer) ctxLayer.show = on; });
+function applyCtx() {
+  const on = $('l-ctx').checked, colour = $('l-ctx-colour').checked && !!ctxColourLayer;
+  if (ctxColourLayer) ctxColourLayer.show = on && colour;
+  if (ctxGreyLayer) ctxGreyLayer.show = on && (!colour || !ctxColourLayer);
+}
+bind('l-ctx', applyCtx);
+bind('l-ctx-colour', applyCtx);
+if (!ctxColourLayer || !ctxGreyLayer) {
+  $('l-ctx-colour').checked = !!ctxColourLayer;
+  $('l-ctx-colour').disabled = true;
+  $('row-ctx-colour').classList.add('disabled');
+  $('ctx-colour-meta').textContent = ctxColourLayer
+    ? 'Only the colourised version is present (greyscale file missing).'
+    : 'Not found. Run colourise-ctx.sh to make it.';
+  applyCtx();
+}
 bind('l-cov', on => { demBoxEnt.show = on; ctxBoxEnt.show = on; });
 bind('l-zone', on => { zoneEnt.show = on; });
 function setLayer(id, on) {
@@ -675,15 +706,16 @@ function setTool(mode) {
 $('tool-pan').onclick = () => setTool('pan');
 $('tool-insp').onclick = () => setTool('inspect');
 
-// Map type mirrors the layer checkboxes: CTX Imagery = CTX on, Elevation = CTX off
+// Map type: Imagery = real imagery (CTX on, Jezero elevation colours off); Elevation = the reverse.
+// The button reflects the elevation-colour layer.
 function syncMapType() {
-  const img = $('l-ctx').checked;
-  $('mt-img').classList.toggle('on', img);
-  $('mt-elev').classList.toggle('on', !img);
+  const elev = $('l-elev').checked;
+  $('mt-elev').classList.toggle('on', elev);
+  $('mt-img').classList.toggle('on', !elev);
 }
 for (const id of ['l-ctx', 'l-elev']) $(id).addEventListener('change', syncMapType);
 $('mt-elev').onclick = () => { setLayer('l-elev', true); setLayer('l-ctx', false); syncMapType(); };
-$('mt-img').onclick = () => { setLayer('l-ctx', true); syncMapType(); };
+$('mt-img').onclick = () => { setLayer('l-elev', false); setLayer('l-ctx', true); syncMapType(); };
 if ($('l-ctx').disabled) $('mt-img').disabled = true;
 
 $('fs-btn').onclick = () => {
@@ -791,17 +823,19 @@ scene.postRender.addEventListener(() => {
 // ---------- Explore Jezero ----------
 const STEPS = [
   { title: 'Jezero crater in context', aim: { lon: 77.6, lat: 18.4, range: 110000, heading: 0, pitch: -35 },
+    layers: { 'l-elev': true },
     text: `An impact crater about 45 km across on the western edge of Isidis Planitia. Relief comes from the MOLA
-           463 m DEM (NASA PDS), drawn with vertical exaggeration; colours encode elevation.` },
+           463 m DEM (NASA PDS), drawn with vertical exaggeration; on the crop, colours encode elevation.` },
   { title: 'Crater floor and rim', aim: { lon: 77.6, lat: 18.4, range: 42000, heading: 315, pitch: -18 },
+    layers: { 'l-elev': true },
     text: `Looking north-west across the floor. In this 1° crop, MOLA elevations run from ${fmtM(min)} to
            ${fmtM(max)} relative to the areoid. Shading is a hillshade derived from the same DEM.` },
   { title: 'Western delta in CTX imagery', aim: { lon: 77.40, lat: 18.50, range: 20000, heading: 270, pitch: -35 },
-    layers: { 'l-ctx': true },
+    layers: { 'l-elev': false, 'l-ctx': true },
     text: `The fan-shaped delta deposit on the crater's western side, seen in CTX 6 m imagery (MRO, mosaic by USGS
-           for Mars 2020). The relief under it is 463 m MOLA, so the delta's form here comes from the image, not the terrain.` },
+           for Mars 2020), colourised with Viking unless you switch that off. The relief under it is 463 m MOLA, so the delta's form here comes from the image, not the terrain.` },
   { title: 'Perseverance landing area', aim: { lon: LANDING.lon, lat: LANDING.lat, range: 12000, heading: 0, pitch: -50 },
-    layers: { 'l-ctx': true }, landing: true,
+    layers: { 'l-elev': false, 'l-ctx': true }, landing: true,
     text: `NASA's Perseverance rover landed near ${LANDING.lat.toFixed(2)}° N, ${LANDING.lon.toFixed(2)}° E on
            18 February 2021 (NASA-reported, rounded). At 6 m/px, CTX shows the terrain; rover-scale detail would need HiRISE.` },
   { title: 'Exploration zone and data coverage', aim: { lon: 77.6, lat: 18.4, range: 450000, heading: 0, pitch: -90 },
@@ -831,7 +865,7 @@ async function showStep(i) {
 function startTour() {
   if (tour.on) return;
   tour.on = true; tour.playing = true;
-  tour.saved = ['l-terrain', 'l-viking', 'l-elev', 'l-ctx', 'l-cov', 'l-zone'].map(id => [id, $(id).checked]);
+  tour.saved = ['l-terrain', 'l-viking', 'l-elev', 'l-ctx', 'l-ctx-colour', 'l-cov', 'l-zone'].map(id => [id, $(id).checked]);
   $('t-play').textContent = '❚❚'; $('t-play').setAttribute('aria-label', 'Pause');
   $('tour').hidden = false;
   $('explore').textContent = '■ Stop Guided Tour';

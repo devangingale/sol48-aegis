@@ -11,6 +11,7 @@ Fetch the data once: the CTX texture (needs GDAL, or QGIS.app, plus Python with 
 ```sh
 sh frontend/cesium-jezero-smoke/fetch-ctx.sh
 sh frontend/cesium-jezero-smoke/fetch-mola-global.sh   # global relief, ~1.5 min
+sh frontend/cesium-jezero-smoke/colourise-ctx.sh       # colourised CTX, ~30 s, after fetch-ctx.sh
 ```
 
 Then serve the **repo root** (the page reads `../../poc-qgis/`) and open the page in a visible tab:
@@ -44,7 +45,8 @@ Google-style controls). Its name, logo and Google branding are not reused, and t
 - **Map controls:**
   - Top left: Navigate / Inspect tools, zoom in/out, reset (Jezero overview, north up, 3D), compass
     (click for north up).
-  - Top right: **Elevation | CTX Imagery** switch (mirrors the CTX layer checkbox), full screen.
+  - Top right: **Elevation | Imagery** switch, full screen. Imagery (the default) shows CTX and hides
+    the Jezero elevation colours; Elevation does the reverse.
   - Bottom right: scale bar, measured at the view centre.
 - **Cards on the map:** the site panel (click the Jezero marker) and the terrain inspector (click the
   terrain in Inspect mode) with latitude, longitude, MOLA elevation, distance from the marker and
@@ -83,6 +85,12 @@ Below 760 px wide, the panel stacks above the map.
   (−2,300 m). Without it the globe is the old flat placeholder.
 - **Jezero terrain:** MGS MOLA MEGDR 128 px/deg (463 m), NASA PDS. 1° × 1° crop, 77.10–78.10° E,
   17.91–18.91° N, ≈56 × 59 km. Its outer ~5 km feathers into the global grid.
+- **CTX colourising:** CTX is a single-band camera, so its images are greyscale. `colourise-ctx.sh`
+  makes `data/jezero_ctx_6m_colour.webp` (1.3 MB): hue from the Viking colour mosaic under the
+  footprint (a 142 × 135 px window, ~55 KB of byte-range reads), smoothed over ~2 km; all brightness
+  and detail from CTX, scaled to Viking's mean brightness there so the patch matches the globe; edges
+  fading to transparent over ~2.4 km. A `DERIVED` sub-layer, "Colourise with Viking", on by default;
+  switching it off shows the original greyscale. The colour is not observed at 6 m.
 - **Jezero imagery:** Mars 2020 Terrain Relative Navigation CTX orthomosaic (Fergason et al., USGS
   Astrogeology, from NASA MRO CTX images), 6 m/px, 5322 × 5040 px, 77.16–77.70° E, 18.21–18.72° N,
   ≈30 × 30 km. If `data/` is missing, the page runs without it.
