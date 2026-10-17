@@ -122,6 +122,15 @@ Below 760 px wide, the panel stacks above the map.
   the gain keeps average brightness matched. Per-pixel only, so no seams between tiles. Esri tiles
   that fail to decode (a few are truncated on the server) fall back to Viking colour alone. The same
   switch turns Jezero's local CTX colour on or off.
+- **Performance:** the colourising runs in two Web Workers, so the page's main thread only renders.
+  Terrain tiles cost ~1–2 ms each to build, including areas with on-demand 463 m cells (numeric cell
+  keys, neighbours precomputed per cell). Measured at Gale with all layers on: ~85 fps, ~11 ms per
+  frame. The terrain provider is only rebuilt for new 463 m data when the camera is within ~400 km;
+  from farther away the data is picked up as finer tiles load.
+- **Label de-clutter:** Cesium draws every label even when they overlap, so the page shows them by
+  priority (the site marker, then larger features first) and hides any that would overlap one
+  already shown, sit behind the planet, or be beyond their display distance. Grid labels avoid
+  names. Re-evaluated as the view changes.
 - **Rendering resolution:** the viewer renders at the display's full pixel density
   (`useBrowserRecommendedResolution: false`; Cesium otherwise halves it on Retina screens) and uses
   `globe.maximumScreenSpaceError = 1.5` (default 2) for finer terrain and imagery levels.
