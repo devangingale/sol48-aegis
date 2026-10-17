@@ -239,16 +239,16 @@
       <span class="meta" id="terrain-meta">3D relief. Jezero: 463 m/px crop, its outer ~5 km feathered into the global MOLA grid.</span></label>
     <label class="layer sub"><input type="checkbox" id="l-detail" checked>
       <span class="name">Sharper terrain where you fly<span class="badge b-src">SOURCE</span></span>
-      <span class="meta" id="detail-meta">When the camera stops within ~700 km of the surface, loads full 463 m MOLA relief for 3° × 3° around the view centre from USGS.</span></label>
+      <span class="meta" id="detail-meta">When the camera stops within ~1,500 km of the surface, loads full 463 m MOLA relief for 3° × 3° around the view centre from USGS.</span></label>
     <label class="layer" id="row-viking"><input type="checkbox" id="l-viking" checked>
       <span class="name">Viking colour mosaic (global)<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="viking-meta">Viking Orbiter colour images, MDIM 2.1, down to ~330 m/px. Streamed live from NASA Mars Trek; needs internet.</span></label>
     <label class="layer sub"><input type="checkbox" id="l-themis" checked>
       <span class="name">THEMIS 100 m detail<span class="badge b-src">SOURCE</span></span>
       <span class="meta">Mars Odyssey daytime infrared mosaic, down to ~80 m/px, blended at 70% over Viking when zoomed in. Brightness is surface temperature, not visible colour.</span></label>
-    <label class="layer sub"><input type="checkbox" id="l-ctxg">
+    <label class="layer sub"><input type="checkbox" id="l-ctxg" checked>
       <span class="name">CTX ~5 m, global<span class="badge b-src">SOURCE</span><span class="badge b-3p">THIRD-PARTY HOST</span></span>
-      <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Greyscale.</span></label>
+      <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Colourised with Viking unless "Colourise with Viking" is off.</span></label>
     <label class="layer"><input type="checkbox" id="l-elev">
       <span class="name">Elevation + hillshade<span class="badge b-der">DERIVED</span></span>
       <span class="meta">Colour from MOLA elevation, shaded by a hillshade from the same DEM.</span></label>
@@ -256,8 +256,8 @@
       <span class="name">CTX imagery ~6 m<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="ctx-meta">MRO Context Camera orthomosaic (USGS for Mars 2020).</span></label>
     <label class="layer sub" id="row-ctx-colour"><input type="checkbox" id="l-ctx-colour" checked>
-      <span class="name">Colourise with Viking<span class="badge b-der">DERIVED</span></span>
-      <span class="meta" id="ctx-colour-meta">Hue from Viking (smoothed ~2 km), all detail from CTX; edges fade out over ~2.4 km. Off: the original greyscale.</span></label>
+      <span class="name">Colourise CTX with Viking<span class="badge b-der">DERIVED</span></span>
+      <span class="meta" id="ctx-colour-meta">For Jezero's CTX and the global CTX: colour from Viking, 5–6 m detail from CTX. Off: the original greyscale.</span></label>
     <label class="layer"><input type="checkbox" id="l-cov" checked>
       <span class="name">DEM &amp; CTX coverage<span class="badge b-ovl">OVERLAY</span></span>
       <span class="meta">Outlines: MOLA crop (blue), CTX footprint (white, dashed).</span></label>
@@ -635,7 +635,81 @@ ctxGlobalProvider.errorEvent.addEventListener(() => {
 const ctxGlobalLayer = viewer.imageryLayers.addImageryProvider(ctxGlobalProvider);
 ctxGlobalLayer.alpha = 0.85;
 ctxGlobalLayer.minimumTerrainLevel = 6;
-ctxGlobalLayer.show = false;
+
+// Colourised global CTX, built in the browser per tile (DERIVED), like colourise-ctx.sh does for Jezero:
+//   out = viking_hue * ctx * GAIN * sqrt(viking_brightness / VIKING_MEAN)
+// Hue comes from Viking; brightness and 5 m detail from CTX, nudged by the square root of Viking's
+// brightness so Mars's light and dark regions survive without bright areas clipping to white.
+// The CTX mosaic is normalised to a mean of ~130 everywhere and Viking averages ~96 (measured at 10
+// sites), so GAIN = 0.74 keeps the average brightness matched. Every pixel is computed on its own: no
+// per-tile statistics, so no seams between tiles.
+// Same-extent tiles: Esri's 512 px level L tile covers exactly Trek's 256 px level L tile; Viking stops at
+// level 7, so deeper tiles use the matching part of their level-7 ancestor, upsampled smoothly.
+const VIKING_MEAN = 96, GAIN = 0.74;
+const vikingCache = new Map();
+function vikingTile(z, y, x) {
+  const key = `${z}/${y}/${x}`;
+  if (!vikingCache.has(key)) {
+    vikingCache.set(key, fetch(`${TREK_VIKING}/${z}/${y}/${x}.jpg`).then(r => r.ok ? r.blob() : Promise.reject(r.status))
+      .then(b => createImageBitmap(b)).catch(() => null));
+    if (vikingCache.size > 300) vikingCache.delete(vikingCache.keys().next().value);
+  }
+  return vikingCache.get(key);
+}
+let ctxSlots = 12;                                   // at most 12 tiles composed at once
+const ctxQueue = [];
+const takeSlot = () => ctxSlots > 0 ? (ctxSlots--, Promise.resolve()) : new Promise(r => ctxQueue.push(r));
+const giveSlot = () => { const n = ctxQueue.shift(); n ? n() : ctxSlots++; };
+class ColourisedCtxProvider {
+  constructor() {
+    this.tilingScheme = new C.GeographicTilingScheme({ ellipsoid: ell });
+    this.rectangle = this.tilingScheme.rectangle;
+    this.tileWidth = 512; this.tileHeight = 512; this.minimumLevel = 0; this.maximumLevel = 12;
+    this.hasAlphaChannel = true; this.errorEvent = new C.Event(); this.ready = true;
+    this.credit = new C.Credit('CTX global mosaic: NASA/JPL/MSSS, Caltech Murray Lab, tiles Esri ArcGIS (third-party host); ' +
+                               'colourised with Viking MDIM 2.1 (NASA/USGS) in the browser');
+  }
+  getTileCredits() { return undefined; }
+  pickFeatures() { return undefined; }
+  async requestImage(x, y, level) {
+    await takeSlot();
+    try {
+      const vz = Math.min(level, 7), d = level - vz, sub = 1 << d;
+      // A few Esri tiles are truncated on the server and won't decode: those fall back to Viking colour alone
+      const [ctxBmp, vik] = await Promise.all([
+        fetch(ESRI_CTX.replace('{z}', level).replace('{y}', y).replace('{x}', x))
+          .then(r => r.ok ? r.blob() : Promise.reject(r.status)).then(b => createImageBitmap(b)).catch(() => null),
+        vikingTile(vz, y >> d, x >> d),
+      ]);
+      if (!ctxBmp && !vik) throw new Error(`no CTX or Viking tile for ${level}/${y}/${x}`);
+      if (!vik) return ctxBmp;                         // no colour available: plain CTX
+      const cv = new OffscreenCanvas(512, 512), g = cv.getContext('2d', { willReadFrequently: true });
+      const sw = 256 / sub;
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.drawImage(vik, (x - ((x >> d) << d)) * sw, (y - ((y >> d) << d)) * sw, sw, sw, 0, 0, 512, 512);
+      if (!ctxBmp) return cv.transferToImageBitmap();
+      const col = g.getImageData(0, 0, 512, 512);
+      g.clearRect(0, 0, 512, 512);
+      g.drawImage(ctxBmp, 0, 0, 512, 512);
+      const c = g.getImageData(0, 0, 512, 512).data, a = col.data;
+      for (let i = 0; i < a.length; i += 4) {
+        const vi = (a[i] + a[i + 1] + a[i + 2]) / 3 + 1;
+        const k = c[i] * GAIN * Math.sqrt(vi / VIKING_MEAN) / vi;     // per-pixel: hue × CTX brightness
+        a[i] = Math.min(255, a[i] * k); a[i + 1] = Math.min(255, a[i + 1] * k); a[i + 2] = Math.min(255, a[i + 2] * k);
+        a[i + 3] = c[i + 3];                           // keep CTX's own transparency (gaps in coverage)
+      }
+      g.putImageData(col, 0, 0);
+      return cv.transferToImageBitmap();
+    } catch (e) {
+      if (!ColourisedCtxProvider.warned) { ColourisedCtxProvider.warned = true; console.warn('[smoke] colourised CTX tile failed:', e); }
+      const empty = new OffscreenCanvas(1, 1); empty.getContext('2d');   // missing tile: draw nothing
+      return empty.transferToImageBitmap();
+    } finally { giveSlot(); }
+  }
+}
+const ctxColourGlobalLayer = viewer.imageryLayers.addImageryProvider(new ColourisedCtxProvider());
+ctxColourGlobalLayer.alpha = 0.9;
+ctxColourGlobalLayer.minimumTerrainLevel = 6;
 // Our click handler owns selection; drop Cesium's double-click-to-track
 viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
 
@@ -773,7 +847,14 @@ function refreshTerrain() {
 $('l-detail').onchange = () => { detailOn = $('l-detail').checked; if (cells.size) refreshTerrain(); };
 bind('l-viking', on => { vikingLayer.show = on; });
 bind('l-themis', on => { themisLayer.show = on; });
-bind('l-ctxg', on => { ctxGlobalLayer.show = on; });
+function applyCtxGlobal() {
+  const on = $('l-ctxg').checked, colour = $('l-ctx-colour').checked;
+  ctxColourGlobalLayer.show = on && colour;
+  ctxGlobalLayer.show = on && !colour;
+}
+$('l-ctxg').onchange = applyCtxGlobal;
+$('l-ctx-colour').addEventListener('change', applyCtxGlobal);
+applyCtxGlobal();
 bind('l-elev', on => { elevLayer.show = on; });
 function applyCtx() {
   const on = $('l-ctx').checked, colour = $('l-ctx-colour').checked && !!ctxColourLayer;
@@ -782,14 +863,12 @@ function applyCtx() {
 }
 bind('l-ctx', applyCtx);
 bind('l-ctx-colour', applyCtx);
-if (!ctxColourLayer || !ctxGreyLayer) {
-  $('l-ctx-colour').checked = !!ctxColourLayer;
-  $('l-ctx-colour').disabled = true;
-  $('row-ctx-colour').classList.add('disabled');
-  $('ctx-colour-meta').textContent = ctxColourLayer
-    ? 'Only the colourised version is present (greyscale file missing).'
-    : 'Not found. Run colourise-ctx.sh to make it.';
-  applyCtx();
+// The toggle also drives the global CTX, so it stays usable; applyCtx() falls back to whichever
+// Jezero version exists.
+if (ctxLayer && (!ctxColourLayer || !ctxGreyLayer)) {
+  $('ctx-colour-meta').textContent += ctxColourLayer
+    ? ' (Jezero: only the colourised file is present.)'
+    : ' (Jezero: colourised file not found; run colourise-ctx.sh.)';
 }
 bind('l-cov', on => { demBoxEnt.show = on; ctxBoxEnt.show = on; });
 bind('l-zone', on => { zoneEnt.show = on; });
@@ -1232,7 +1311,7 @@ async function maybeLoadDetail() {
   if (!c || Math.abs(c.lat) > 84) return;
   const lon = ((c.lon + 540) % 360) - 180;
   const alt = C.Cartesian3.distance(camera.positionWC, C.Cartesian3.fromDegrees(lon, c.lat, 0, ell));
-  if (alt > 7e5) return;
+  if (alt > 1.5e6) return;
   const i0 = Math.floor(lon) - 1, j0 = Math.floor(c.lat) - 1;
   let missing = 0;
   for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) if (!cells.has(cellKey(i0 + a, j0 + b))) missing++;
@@ -1257,7 +1336,10 @@ async function maybeLoadDetail() {
     toast(added ? `Sharper terrain loaded: ${span} (${((performance.now() - t0) / 1000).toFixed(1)} s)` : '', 3500);
   } catch (e) {
     toast(`Couldn't load sharper terrain (${e.message}). Showing the ~7 km global grid.`, 6000);
-  } finally { detailBusy = false; }
+  } finally {
+    detailBusy = false;
+    setTimeout(maybeLoadDetail, 0);   // the camera may have moved on while this area loaded
+  }
 }
 camera.moveEnd.addEventListener(() => { drawGrid(); maybeLoadDetail(); });
 
