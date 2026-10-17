@@ -117,6 +117,16 @@
   #zoom button { font-size: 24px; font-weight: 300; line-height: 1; }
   #compass { top: 192px; left: 10px; width: 40px; height: 40px; padding: 0; border: 0; display: grid; place-items: center; cursor: pointer; }
   #compass svg { width: 34px; height: 34px; }
+  #help { top: 240px; left: 10px; }
+  #help button { font: 700 18px Roboto, system-ui, sans-serif; }
+  #hint { position: absolute; z-index: 2; left: 50%; bottom: 30px; transform: translateX(-50%); width: max-content;
+          max-width: calc(100% - 120px); padding: 8px 34px 8px 14px; font-size: 13px; color: #3c4043; }
+  #hint .x { position: absolute; top: 6px; right: 8px; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; }
+  .actions { display: flex; gap: 8px; margin-top: 10px; }
+  .actions button { flex: 1; height: 32px; border: 1px solid var(--line); border-radius: 3px; background: var(--field);
+                    color: var(--blue-dark); font-weight: 500; cursor: pointer; }
+  .actions button:hover { background: #e8eaed; }
+  .actions button.on { background: var(--blue-dark); color: #fff; border-color: var(--blue-dark); }
   #maptype { top: 10px; right: 10px; display: flex; }
   #maptype button { width: auto; height: 40px; padding: 0 17px; font-size: 16px; color: #565656; }
   #maptype button.on { color: #000; font-weight: 500; }
@@ -275,6 +285,8 @@
         <svg viewBox="0 0 24 24"><path d="M21 7a1.5 1.5 0 0 0-3 0v4h-1V4.5a1.5 1.5 0 0 0-3 0V11h-1V3.5a1.5 1.5 0 0 0-3 0V11H9V6.5a1.5 1.5 0 0 0-3 0v8.8l-1.9-1.9a1.5 1.5 0 0 0-2.2 2.1l4.4 4.9A6 6 0 0 0 10.7 23H15a6 6 0 0 0 6-6z"/></svg></button>
       <button id="tool-insp" class="on" title="Inspect terrain: click a point" aria-label="Inspect terrain">
         <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg></button>
+      <button id="tool-fly" title="Fly to: click any point on Mars" aria-label="Fly to a point">
+        <svg viewBox="0 0 24 24"><path d="M11 2h2v3.1A7 7 0 0 1 18.9 11H22v2h-3.1A7 7 0 0 1 13 18.9V22h-2v-3.1A7 7 0 0 1 5.1 13H2v-2h3.1A7 7 0 0 1 11 5.1zm1 5a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg></button>
     </div>
     <div id="zoom" class="ctl" role="group" aria-label="Zoom">
       <button id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
@@ -289,6 +301,12 @@
         <text x="0" y="-15.5" text-anchor="middle" font-size="7" font-weight="700" fill="#333">N</text>
       </svg>
     </button>
+    <div id="help" class="ctl"><button id="help-btn" aria-label="Camera controls help" title="Camera controls">?</button></div>
+    <div id="hint" class="card" role="note">
+      <b>Double-click anywhere</b> to fly there (again to go closer) · drag to pan · scroll or right-drag to zoom ·
+      Ctrl-drag or middle-drag to tilt and rotate
+      <button class="x" id="hint-x" aria-label="Close">×</button>
+    </div>
     <div id="maptype" class="ctl" role="group" aria-label="Map type">
       <button id="mt-elev">Elevation</button>
       <button id="mt-img" class="on">Imagery</button>
@@ -306,6 +324,7 @@
         <div class="hd"><div><h3>Terrain inspector</h3><div class="sub">Clicked point</div></div>
           <button class="x" data-close="insp" aria-label="Close">×</button></div>
         <dl id="insp-dl"></dl>
+        <div class="actions"><button id="insp-fly">Fly here</button><button id="insp-orbit">Orbit this point</button></div>
       </section>
     </div>
 
@@ -654,7 +673,9 @@ $('site-dl').innerHTML = `
   <dt>Marker in CTX</dt><dd>${inBox(CTX, SITE.lon, SITE.lat) ? 'Yes' : 'No'}</dd>`;
 
 // ---------- Terrain inspector ----------
+let inspected = null;
 function inspect(lon, lat) {
+  inspected = { lon, lat };
   pickEnt.position = C.Cartesian3.fromDegrees(lon, lat, 0, ell);
   pickEnt.show = true;
   const inDem = inBox(BOX, lon, lat), inCtx = inBox(CTX, lon, lat);
@@ -681,12 +702,24 @@ const handler = new C.ScreenSpaceEventHandler(scene.canvas);
 handler.setInputAction(e => {
   const picked = scene.pick(e.position);
   if (picked?.id === siteEnt) { $('site').hidden = false; return; }
-  if (toolMode !== 'inspect') return;
+  if (toolMode === 'pan') return;
   const p = pickDeg(e.position);
-  if (p) inspect(p.lon, p.lat);
+  if (!p) return;
+  inspect(p.lon, p.lat);
+  if (toolMode === 'fly') flyToPoint(p.lon, p.lat);
 }, C.ScreenSpaceEventType.LEFT_CLICK);
+// Double-click anywhere on Mars flies there, in every tool mode; each double-click goes closer
 handler.setInputAction(e => {
-  scene.canvas.style.cursor = scene.pick(e.endPosition)?.id === siteEnt ? 'pointer' : toolMode === 'inspect' ? 'crosshair' : '';
+  if (toolMode === 'fly') return;   // its single clicks already fly
+  const p = pickDeg(e.position);
+  if (!p) return;
+  inspect(p.lon, p.lat);
+  flyToPoint(p.lon, p.lat);
+  $('hint').hidden = true;
+}, C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
+handler.setInputAction(e => {
+  scene.canvas.style.cursor = scene.pick(e.endPosition)?.id === siteEnt ? 'pointer'
+    : toolMode === 'inspect' ? 'crosshair' : toolMode === 'fly' ? 'zoom-in' : '';
 }, C.ScreenSpaceEventType.MOUSE_MOVE);
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => {
   $(b.dataset.close).hidden = true;
@@ -695,16 +728,18 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => {
 
 
 // ---------- Map tools ----------
-// Inspect mode: a click on the terrain opens the inspector. Navigate mode: clicks only move the map.
-// The site marker opens its panel in both modes.
+// Inspect: a click opens the inspector. Fly to: a click inspects and flies there. Navigate: clicks only
+// move the map. The site marker opens its panel in every mode; double-click flies in every mode.
 let toolMode = 'inspect';
 function setTool(mode) {
   toolMode = mode;
   $('tool-pan').classList.toggle('on', mode === 'pan');
   $('tool-insp').classList.toggle('on', mode === 'inspect');
+  $('tool-fly').classList.toggle('on', mode === 'fly');
 }
 $('tool-pan').onclick = () => setTool('pan');
 $('tool-insp').onclick = () => setTool('inspect');
+$('tool-fly').onclick = () => setTool('fly');
 
 // Map type: Imagery = real imagery (CTX on, Jezero elevation colours off); Elevation = the reverse.
 // The button reflects the elevation-colour layer.
@@ -754,17 +789,68 @@ function flyAim(a, duration = 3) {
       duration, complete: res, cancel: res });
   });
 }
+// Fly to any point on Mars, centred on the surface there. From far away it goes about a third of the
+// way in, so repeated double-clicks keep zooming, like a web map.
+function flyToPoint(lon, lat) {
+  stopTour(); stopOrbit();
+  const clamp = (x, a, b) => Math.min(Math.max(x, a), b);
+  if (scene.mode === C.SceneMode.SCENE2D) {
+    const h = camera.positionCartographic.height;
+    return fly({ lon, lat, h: clamp(h * 0.35, 3000, 2e7) }, 1.6);
+  }
+  const hs = $('l-terrain').checked ? height(lon, lat) * scene.verticalExaggeration : 0;
+  const d = C.Cartesian3.distance(camera.positionWC, C.Cartesian3.fromDegrees(lon, lat, hs, ell));
+  const range = clamp(d * 0.35, 2500, 4e6);
+  const pitch = range > 1.5e6 ? -90 : range > 3e5 ? -60 : -40;
+  return flyAim({ lon, lat, range, heading: C.Math.toDegrees(camera.heading), pitch }, 2);
+}
+
+// Orbit: circle the camera around a surface point until the user touches the map
+let orbit = null;
+function startOrbit(lon, lat) {
+  stopTour(); stopOrbit(); camera.cancelFlight();
+  ensure3D().then(() => {
+    const hs = $('l-terrain').checked ? height(lon, lat) * scene.verticalExaggeration : 0;
+    const target = C.Cartesian3.fromDegrees(lon, lat, hs, ell);
+    const range = Math.min(Math.max(C.Cartesian3.distance(camera.positionWC, target), 4000), 2e6);
+    orbit = { target, range, heading: camera.heading, pitch: Math.min(camera.pitch, C.Math.toRadians(-20)) };
+    $('insp-orbit').classList.add('on'); $('insp-orbit').textContent = 'Stop orbit';
+  });
+}
+function stopOrbit() {
+  if (!orbit) return;
+  orbit = null;
+  camera.lookAtTransform(C.Matrix4.IDENTITY);
+  $('insp-orbit').classList.remove('on'); $('insp-orbit').textContent = 'Orbit this point';
+}
+let lastOrbitT = 0;
+scene.preUpdate.addEventListener((_, time) => {
+  const now = performance.now();
+  if (orbit) {
+    orbit.heading += 0.00035 * Math.min(now - lastOrbitT, 50);   // ~20°/s
+    camera.lookAt(orbit.target, new C.HeadingPitchRange(orbit.heading, orbit.pitch, orbit.range));
+  }
+  lastOrbitT = now;
+});
+for (const ev of ['pointerdown', 'wheel']) scene.canvas.addEventListener(ev, stopOrbit, { capture: true });
+$('insp-fly').onclick = () => inspected && flyToPoint(inspected.lon, inspected.lat);
+$('insp-orbit').onclick = () => orbit ? stopOrbit() : inspected && startOrbit(inspected.lon, inspected.lat);
+
+// Controls hint: shown at start, hidden after the first double-click or its ×; "?" brings it back
+$('hint-x').onclick = () => { $('hint').hidden = true; };
+$('help-btn').onclick = () => { $('hint').hidden = !$('hint').hidden; };
+
 const VIEW_JEZERO = { lon: SITE.lon, lat: SITE.lat - 1.25, h: 45000, heading: 0, pitch: -30 };
 const VIEW_JEZERO_2D = { lon: SITE.lon, lat: SITE.lat, h: 160000 };
 const VIEW_GLOBE = { lon: SITE.lon, lat: SITE.lat, h: 12e6, pitch: -90 };
 const goJezero = () => fly(scene.mode === C.SceneMode.SCENE2D ? VIEW_JEZERO_2D : VIEW_JEZERO);
-$('camsel').onchange = e => { stopTour(); e.target.value === 'globe' ? fly(VIEW_GLOBE) : goJezero(); };
+$('camsel').onchange = e => { stopTour(); stopOrbit(); e.target.value === 'globe' ? fly(VIEW_GLOBE) : goJezero(); };
 $('mode').onchange = e => {
   stopTour();
   if (e.target.value === '2d') { if (scene.mode !== C.SceneMode.SCENE2D) scene.morphTo2D(1.0); }
   else ensure3D();
 };
-$('b-reset').onclick = async () => { stopTour(); $('camsel').value = 'jezero'; await ensure3D(); fly(VIEW_JEZERO, 1.8); };
+$('b-reset').onclick = async () => { stopTour(); stopOrbit(); $('camsel').value = 'jezero'; await ensure3D(); fly(VIEW_JEZERO, 1.8); };
 
 // Zoom by a fraction of the distance to whatever is at the view centre
 function zoomBy(f) {
@@ -864,6 +950,8 @@ async function showStep(i) {
 }
 function startTour() {
   if (tour.on) return;
+  stopOrbit();
+  $('hint').hidden = true;
   tour.on = true; tour.playing = true;
   tour.saved = ['l-terrain', 'l-viking', 'l-elev', 'l-ctx', 'l-ctx-colour', 'l-cov', 'l-zone'].map(id => [id, $(id).checked]);
   $('t-play').textContent = '❚❚'; $('t-play').setAttribute('aria-label', 'Pause');
@@ -907,7 +995,7 @@ search.addEventListener('keydown', async e => {
     return;
   }
   search.classList.remove('bad');
-  stopTour();
+  stopTour(); stopOrbit();
   await ensure3D();
   flyAim({ lon, lat, range: 30000, heading: 0, pitch: -45 }, 2.5);
   inspect(lon, lat);

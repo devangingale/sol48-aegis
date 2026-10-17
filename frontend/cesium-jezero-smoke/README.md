@@ -42,9 +42,17 @@ Google-style controls). Its name, logo and Google branding are not reused, and t
     - DEM & CTX coverage — `OVERLAY` outlines.
     - Exploration zone (100 km) — `OVERLAY`.
   - **Legend:** elevation colour bar with the crop's real range, hillshade, CTX, map symbols.
+- **Fly anywhere on Mars:**
+  - **Double-click any point** (any tool mode, 3D or 2D) to fly there, centred on the surface, with the
+    inspector open. Each double-click goes about a third of the remaining distance closer.
+  - **Fly to tool** (target icon): a single click flies to the point.
+  - Inspector buttons: **Fly here**, and **Orbit this point**, which circles the camera around it
+    (~20°/s) until you press, drag or scroll on the map.
+  - Free navigation still works everywhere: drag to pan, scroll or right-drag to zoom, Ctrl-drag or
+    middle-drag to tilt and rotate. A hint chip shows these; "?" brings it back.
 - **Map controls:**
-  - Top left: Navigate / Inspect tools, zoom in/out, reset (Jezero overview, north up, 3D), compass
-    (click for north up).
+  - Top left: Navigate / Inspect / Fly to tools, zoom in/out, reset (Jezero overview, north up, 3D),
+    compass (click for north up), "?" for camera help.
   - Top right: **Elevation | Imagery** switch, full screen. Imagery (the default) shows CTX and hides
     the Jezero elevation colours; Elevation does the reverse.
   - Bottom right: scale bar, measured at the view centre.
