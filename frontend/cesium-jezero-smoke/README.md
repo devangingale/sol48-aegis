@@ -80,6 +80,11 @@ Google-style controls). Its name, logo and Google branding are not reused, and t
 
 Below 760 px wide, the panel stacks above the map.
 
+**Default imagery (real data, no blending):** Viking colour from NASA Trek when zoomed out; raw CTX
+(~5 m, greyscale as recorded) fully opaque once zoomed in, Jezero's own CTX included. THEMIS and the
+Viking colourising are off by default and one click away. Each zoom level shows a single real
+source, so tiles don't look patchy.
+
 ## Source vs derived
 
 - **Source values:** MOLA elevations (site panel, inspector, legend range) are read from the DEM,

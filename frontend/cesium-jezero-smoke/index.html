@@ -224,7 +224,7 @@
       <button class="mini" id="ex-true">True scale (1×)</button></div>
 
     <div class="notes">
-      • Global imagery: Viking colour (~330 m) + THEMIS IR detail (~80 m), from NASA Mars Trek<br>
+      • Global imagery: Viking colour (NASA Trek) zoomed out; raw CTX ~5 m zoomed in. No blending by default<br>
       • Global relief: MOLA, ~7.4 km grid (USGS mosaic of NASA MGS data)<br>
       • Jezero terrain: MGS MOLA MEGDR, 128 px/deg ≈ 463 m (NASA PDS)<br>
       • Jezero imagery: MRO CTX orthomosaic, 6 m/px (USGS for Mars 2020)<br>
@@ -246,21 +246,21 @@
     <label class="layer" id="row-viking"><input type="checkbox" id="l-viking" checked>
       <span class="name">Viking colour mosaic (global)<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="viking-meta">Viking Orbiter colour images, MDIM 2.1, down to ~330 m/px. Streamed live from NASA Mars Trek; needs internet.</span></label>
-    <label class="layer sub"><input type="checkbox" id="l-themis" checked>
+    <label class="layer sub"><input type="checkbox" id="l-themis">
       <span class="name">THEMIS 100 m detail<span class="badge b-src">SOURCE</span></span>
-      <span class="meta">Mars Odyssey daytime infrared mosaic, down to ~80 m/px, blended at 70% over Viking when zoomed in. Brightness is surface temperature, not visible colour.</span></label>
+      <span class="meta">Optional, off by default. Mars Odyssey daytime infrared mosaic, down to ~80 m/px, blended at 70% over Viking when zoomed in. Brightness is surface temperature, not visible colour.</span></label>
     <label class="layer sub"><input type="checkbox" id="l-ctxg" checked>
       <span class="name">CTX ~5 m, global<span class="badge b-src">SOURCE</span><span class="badge b-3p">THIRD-PARTY HOST</span></span>
-      <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Colourised with Viking unless "Colourise with Viking" is off.</span></label>
+      <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Shown raw (greyscale, as recorded) unless "Colourise CTX with Viking" is on.</span></label>
     <label class="layer"><input type="checkbox" id="l-elev">
       <span class="name">Elevation + hillshade<span class="badge b-der">DERIVED</span></span>
       <span class="meta">Colour from MOLA elevation, shaded by a hillshade from the same DEM.</span></label>
     <label class="layer" id="row-ctx"><input type="checkbox" id="l-ctx" checked>
       <span class="name">CTX imagery ~6 m<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="ctx-meta">MRO Context Camera orthomosaic (USGS for Mars 2020).</span></label>
-    <label class="layer sub" id="row-ctx-colour"><input type="checkbox" id="l-ctx-colour" checked>
+    <label class="layer sub" id="row-ctx-colour"><input type="checkbox" id="l-ctx-colour">
       <span class="name">Colourise CTX with Viking<span class="badge b-der">DERIVED</span></span>
-      <span class="meta" id="ctx-colour-meta">For Jezero's CTX and the global CTX: colour from Viking, 5–6 m detail from CTX. Off: the original greyscale.</span></label>
+      <span class="meta" id="ctx-colour-meta">Optional, off by default. For Jezero's CTX and the global CTX: colour from Viking, 5–6 m detail from CTX. Off: the raw greyscale CTX as recorded.</span></label>
     <label class="layer"><input type="checkbox" id="l-cov" checked>
       <span class="name">DEM &amp; CTX coverage<span class="badge b-ovl">OVERLAY</span></span>
       <span class="meta">Outlines: MOLA crop (blue), CTX footprint (white, dashed).</span></label>
@@ -681,7 +681,7 @@ ctxGlobalProvider.errorEvent.addEventListener(() => {
   if (++ctxGlobalErrors === 5) $('ctxg-meta').textContent += ' Some tiles failed to load from astro.arcgis.com.';
 });
 const ctxGlobalLayer = viewer.imageryLayers.addImageryProvider(ctxGlobalProvider);
-ctxGlobalLayer.alpha = 0.85;
+ctxGlobalLayer.alpha = 1.0;   // raw CTX, opaque: each zoom level shows one real source, no blending
 ctxGlobalLayer.minimumTerrainLevel = 6;
 
 // Colourised global CTX, built in the browser per tile (DERIVED), like colourise-ctx.sh does for Jezero:
@@ -765,7 +765,7 @@ class ColourisedCtxProvider {
   }
 }
 const ctxColourGlobalLayer = viewer.imageryLayers.addImageryProvider(new ColourisedCtxProvider());
-ctxColourGlobalLayer.alpha = 0.9;
+ctxColourGlobalLayer.alpha = 1.0;
 ctxColourGlobalLayer.minimumTerrainLevel = 6;
 // Our click handler owns selection; drop Cesium's double-click-to-track
 viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
