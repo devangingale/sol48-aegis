@@ -52,7 +52,7 @@ Google-style controls). Its name, logo and Google branding are not reused, and t
   - Free navigation still works everywhere: drag to pan, scroll or right-drag to zoom, Ctrl-drag or
     middle-drag to tilt and rotate. A hint chip shows these; "?" brings it back.
 - **Details anywhere on Mars:**
-  - **Sharper terrain where you fly:** when the camera stops within ~700 km of the surface, the page
+  - **Sharper terrain where you fly:** when the camera stops within ~1,500 km of the surface, the page
     loads full 463 m MOLA relief for the 1° cell under the view centre (~10–15 s), then the 3° × 3°
     block around it (~30–45 s), straight from the USGS global DEM with byte-range requests, and blends
     it into the ~7.4 km global grid. A message at the top of the map shows progress. Keeps up to 64
@@ -109,10 +109,19 @@ Below 760 px wide, the panel stacks above the map.
 - **Optional global CTX, ~5 m (third-party host):** the CTX global mosaic (NASA MRO CTX images,
   Caltech Murray Lab mosaic, uncontrolled) down to ~5 m/px over ~99% of Mars. Listed on NASA Mars
   Trek, but the tiles are served by **Esri ArcGIS** (`astro.arcgis.com`), so the sub-layer
-  "CTX ~5 m, global" is **off by default** and tagged `THIRD-PARTY HOST`. 512 px tiles, 2 × 1 at
+  "CTX ~5 m, global" is tagged `THIRD-PARTY HOST`. **On by default** (chosen so all of Mars looks like
+  Jezero); untick it to stop contacting Esri. 512 px tiles, 2 × 1 at
   level 0 on the Mars 2000 sphere, levels 0–12; drawn at 85% from terrain level 6 inward. Being
   uncontrolled, it can be offset by tens of metres from MOLA. A spot check of 20 tiles found one
   truncated on the server (browsers draw the part that arrived).
+- **Colourised global CTX (live, `DERIVED`):** with "Colourise CTX with Viking" on (default), each
+  CTX tile is combined in the browser with the matching Viking tile:
+  `out = viking_hue × ctx × 0.74 × sqrt(viking_brightness / 96)`. Hue from Viking; brightness and
+  detail from CTX, nudged by Viking's brightness so light and dark regions survive without clipping.
+  The CTX mosaic is normalised to ~130 everywhere and Viking averages ~96 (measured at 10 sites), so
+  the gain keeps average brightness matched. Per-pixel only, so no seams between tiles. Esri tiles
+  that fail to decode (a few are truncated on the server) fall back to Viking colour alone. The same
+  switch turns Jezero's local CTX colour on or off.
 - **Rendering resolution:** the viewer renders at the display's full pixel density
   (`useBrowserRecommendedResolution: false`; Cesium otherwise halves it on Retina screens) and uses
   `globe.maximumScreenSpaceError = 1.5` (default 2) for finer terrain and imagery levels.
