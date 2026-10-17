@@ -223,7 +223,7 @@
       <button class="mini" id="ex-true">True scale (1×)</button></div>
 
     <div class="notes">
-      • Global imagery: Viking colour mosaic, streamed from NASA Mars Trek<br>
+      • Global imagery: Viking colour (~330 m) + THEMIS IR detail (~80 m), from NASA Mars Trek<br>
       • Global relief: MOLA, ~7.4 km grid (USGS mosaic of NASA MGS data)<br>
       • Jezero terrain: MGS MOLA MEGDR, 128 px/deg ≈ 463 m (NASA PDS)<br>
       • Jezero imagery: MRO CTX orthomosaic, 6 m/px (USGS for Mars 2020)<br>
@@ -241,7 +241,10 @@
       <span class="meta" id="detail-meta">When the camera stops within ~700 km of the surface, loads full 463 m MOLA relief for 3° × 3° around the view centre from USGS.</span></label>
     <label class="layer" id="row-viking"><input type="checkbox" id="l-viking" checked>
       <span class="name">Viking colour mosaic (global)<span class="badge b-src">SOURCE</span></span>
-      <span class="meta" id="viking-meta">Viking Orbiter colour images, MDIM 2.1. Streamed live from NASA Mars Trek; needs internet.</span></label>
+      <span class="meta" id="viking-meta">Viking Orbiter colour images, MDIM 2.1, down to ~330 m/px. Streamed live from NASA Mars Trek; needs internet.</span></label>
+    <label class="layer sub"><input type="checkbox" id="l-themis" checked>
+      <span class="name">THEMIS 100 m detail<span class="badge b-src">SOURCE</span></span>
+      <span class="meta">Mars Odyssey daytime infrared mosaic, down to ~80 m/px, blended at 70% over Viking when zoomed in. Brightness is surface temperature, not visible colour.</span></label>
     <label class="layer"><input type="checkbox" id="l-elev">
       <span class="name">Elevation + hillshade<span class="badge b-der">DERIVED</span></span>
       <span class="meta">Colour from MOLA elevation, shaded by a hillshade from the same DEM.</span></label>
@@ -571,11 +574,14 @@ const viewer = new C.Viewer('c', {
   infoBox: false,
   selectionIndicator: false,
   fullscreenButton: false,
+  // Render at the display's full pixel density (Retina): Cesium's default halves it on high-DPI screens
+  useBrowserRecommendedResolution: false,
 });
 const scene = viewer.scene;
 const camera = viewer.camera;
 scene.globe.baseColor = C.Color.fromCssColorString('#7a4a33');
 scene.verticalExaggeration = 3;
+scene.globe.maximumScreenSpaceError = 1.5;   // a little finer than the default 2: sharper terrain and imagery LOD
 
 // Global texture, streamed live from NASA Mars Trek (JPL): Viking MDIM 2.1 colour mosaic, 232 m source.
 // Trek's EQ tile grid is 2 x 1 tiles at level 0, the same as Cesium's GeographicTilingScheme, rows from
@@ -592,6 +598,20 @@ vikingProvider.errorEvent.addEventListener(() => {
   if (++vikingErrors === 1) $('viking-meta').textContent = 'Some tiles failed to load from trek.nasa.gov (offline?).';
 });
 const vikingLayer = viewer.imageryLayers.addImageryProvider(vikingProvider);
+
+// Higher-resolution global imagery, also streamed from NASA Mars Trek: THEMIS daytime infrared
+// controlled mosaic, 100 m source, levels 0–9 (~80 m/px). Greyscale, and its brightness is surface
+// temperature (rock vs dust), not visible colour, so it's blended over Viking and only drawn once
+// the view is zoomed in.
+const TREK_THEMIS = 'https://trek.nasa.gov/tiles/Mars/EQ/THEMIS_DayIR_ControlledMosaics_100m_v2_oct2018/1.0.0/default/default028mm';
+const themisLayer = viewer.imageryLayers.addImageryProvider(new C.UrlTemplateImageryProvider({
+  url: `${TREK_THEMIS}/{z}/{y}/{x}.png`,
+  tilingScheme: new C.GeographicTilingScheme({ ellipsoid: ell }),
+  tileWidth: 256, tileHeight: 256, maximumLevel: 9,
+  credit: 'THEMIS day IR 100 m mosaic: NASA / ASU (Mars Odyssey) · tiles: NASA Mars Trek (JPL)',
+}));
+themisLayer.alpha = 0.7;
+themisLayer.minimumTerrainLevel = 5;
 // Our click handler owns selection; drop Cesium's double-click-to-track
 viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
 
@@ -728,6 +748,7 @@ function refreshTerrain() {
 }
 $('l-detail').onchange = () => { detailOn = $('l-detail').checked; if (cells.size) refreshTerrain(); };
 bind('l-viking', on => { vikingLayer.show = on; });
+bind('l-themis', on => { themisLayer.show = on; });
 bind('l-elev', on => { elevLayer.show = on; });
 function applyCtx() {
   const on = $('l-ctx').checked, colour = $('l-ctx-colour').checked && !!ctxColourLayer;
@@ -1142,7 +1163,16 @@ function drawGrid() {
   const s = Math.max(Math.floor(S / step) * step, -88), n = Math.min(Math.ceil(N / step) * step, 88);
   const wl = Math.floor(W / step) * step, el = Math.ceil(E / step) * step;
   const cLat = centre ? Math.min(Math.max(centre.lat, s), n) : 0, cLon = centre ? centre.lon : (W + E) / 2;
-  const lbl = (text, lon, lat, below) => gridDS.entities.add({ position: C.Cartesian3.fromDegrees(lon, lat, 0, ell),
+  // Skip labels that would be off-screen or crowd one already placed (parallels bunch up toward the horizon)
+  const placed = [], exag = scene.verticalExaggeration, onT = $('l-terrain').checked;
+  const lbl = (text, lon, lat, below) => {
+    const p = C.SceneTransforms.worldToWindowCoordinates(scene,
+      C.Cartesian3.fromDegrees(lon, lat, onT ? height(lon, lat) * exag : 0, ell));
+    if (!p || p.x < 0 || p.y < 0 || p.x > w || p.y > hgt || placed.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 22)) return;
+    placed.push(p);
+    addLbl(text, lon, lat, below);
+  };
+  const addLbl = (text, lon, lat, below) => gridDS.entities.add({ position: C.Cartesian3.fromDegrees(lon, lat, 0, ell),
     label: { text, font: '500 11px Roboto, system-ui, sans-serif', fillColor: C.Color.WHITE, showBackground: true,
              backgroundColor: C.Color.BLACK.withAlpha(0.45), backgroundPadding: new C.Cartesian2(4, 2),
              pixelOffset: new C.Cartesian2(below ? 0 : 6, below ? 10 : 0),
@@ -1261,7 +1291,7 @@ function startTour() {
   stopOrbit();
   $('hint').hidden = true;
   tour.on = true; tour.playing = true;
-  tour.saved = ['l-terrain', 'l-viking', 'l-elev', 'l-ctx', 'l-ctx-colour', 'l-cov', 'l-zone'].map(id => [id, $(id).checked]);
+  tour.saved = ['l-terrain', 'l-viking', 'l-themis', 'l-elev', 'l-ctx', 'l-ctx-colour', 'l-cov', 'l-zone'].map(id => [id, $(id).checked]);
   $('t-play').textContent = '❚❚'; $('t-play').setAttribute('aria-label', 'Pause');
   $('tour').hidden = false;
   $('explore').textContent = '■ Stop Guided Tour';

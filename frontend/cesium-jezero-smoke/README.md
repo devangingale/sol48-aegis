@@ -101,6 +101,14 @@ Below 760 px wide, the panel stacks above the map.
   ~330 m/px). Needs internet during the demo; if trek.nasa.gov is unreachable the globe shows its
   base colour and the layer row says so. Trek's tile grid is 2 × 1 at level 0, the same as Cesium's
   `GeographicTilingScheme`, and it sends `Access-Control-Allow-Origin: *`.
+- **Global detail imagery:** THEMIS daytime infrared controlled mosaic (NASA Mars Odyssey, ASU),
+  100 m source, streamed from NASA Mars Trek, levels 0–9 (~80 m/px). Drawn at 70% over Viking from
+  terrain level 5 inward, so zoomed-in views get ~4× finer texture than Viking alone. Greyscale; its
+  brightness is daytime surface temperature (rock vs dust), not visible colour. Sub-layer
+  "THEMIS 100 m detail".
+- **Rendering resolution:** the viewer renders at the display's full pixel density
+  (`useBrowserRecommendedResolution: false`; Cesium otherwise halves it on Retina screens) and uses
+  `globe.maximumScreenSpaceError = 1.5` (default 2) for finer terrain and imagery levels.
 - **Global relief:** USGS MOLA DEM global mosaic (NASA MGS MOLA data), 463 m source, reduced to a
   2880 × 1440 grid (~7.4 km/px) by `fetch-mola-global.sh`: the centre sample of every 16 × 16 block,
   fetched as parallel byte-range reads (~130 MB, about 1.5 min). Output `data/mola_global_7km.tif`
