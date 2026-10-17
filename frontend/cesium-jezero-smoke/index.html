@@ -127,6 +127,9 @@
                     color: var(--blue-dark); font-weight: 500; cursor: pointer; }
   .actions button:hover { background: #e8eaed; }
   .actions button.on { background: var(--blue-dark); color: #fff; border-color: var(--blue-dark); }
+  #toast { position: absolute; z-index: 2; top: 10px; left: 50%; transform: translateX(-50%); padding: 7px 14px;
+           font-size: 13px; max-width: calc(100% - 420px); }
+  @media (max-width: 760px) { #toast { top: 60px; max-width: calc(100% - 24px); } }
   #maptype { top: 10px; right: 10px; display: flex; }
   #maptype button { width: auto; height: 40px; padding: 0 17px; font-size: 16px; color: #565656; }
   #maptype button.on { color: #000; font-weight: 500; }
@@ -233,6 +236,9 @@
     <label class="layer"><input type="checkbox" id="l-terrain" checked>
       <span class="name">MOLA terrain<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="terrain-meta">3D relief. Jezero: 463 m/px crop, its outer ~5 km feathered into the global MOLA grid.</span></label>
+    <label class="layer sub"><input type="checkbox" id="l-detail" checked>
+      <span class="name">Sharper terrain where you fly<span class="badge b-src">SOURCE</span></span>
+      <span class="meta" id="detail-meta">When the camera stops within ~700 km of the surface, loads full 463 m MOLA relief for 3° × 3° around the view centre from USGS.</span></label>
     <label class="layer" id="row-viking"><input type="checkbox" id="l-viking" checked>
       <span class="name">Viking colour mosaic (global)<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="viking-meta">Viking Orbiter colour images, MDIM 2.1. Streamed live from NASA Mars Trek; needs internet.</span></label>
@@ -251,6 +257,12 @@
     <label class="layer"><input type="checkbox" id="l-zone" checked>
       <span class="name">Exploration zone (100 km)<span class="badge b-ovl">OVERLAY</span></span>
       <span class="meta">100 km radius around the site marker.</span></label>
+    <label class="layer" id="row-names"><input type="checkbox" id="l-names" checked>
+      <span class="name">Place names (IAU)<span class="badge b-ovl">OVERLAY</span></span>
+      <span class="meta" id="names-meta">Official names from the IAU/USGS Gazetteer of Planetary Nomenclature. Larger features show from farther away. Click a name for details.</span></label>
+    <label class="layer"><input type="checkbox" id="l-grid" checked>
+      <span class="name">Lat/lon grid<span class="badge b-ovl">OVERLAY</span></span>
+      <span class="meta">Planetocentric latitude, east longitude 0–360°. Spacing adapts to zoom.</span></label>
 
     <h2>Legend</h2>
     <div class="legend">
@@ -273,6 +285,8 @@
         <span class="line thin dash" style="border-color:#999"></span><span>CTX footprint (white on map)</span>
         <span class="dot" style="background:#fff"></span><span>Site marker (click for details)</span>
         <span class="dot" style="background:var(--pick)"></span><span>Inspected point</span>
+        <span class="line thin" style="border-color:rgba(120,120,120,.6)"></span><span>Lat/lon grid (white on map)</span>
+        <span style="font:600 11px Roboto,sans-serif;text-align:center">Aa</span><span>Place name (click for details)</span>
       </div>
     </div>
     <div id="status" role="status">Loading data…</div>
@@ -315,6 +329,13 @@
       <svg viewBox="0 0 24 24"><path d="M3 3h7v2H5v5H3zm11 0h7v7h-2V5h-5zM3 14h2v5h5v2H3zm16 0h2v7h-7v-2h5z"/></svg></button></div>
 
     <div id="cards">
+      <section class="card" id="feat" hidden>
+        <div class="hd"><div><h3 id="feat-name"></h3><div class="sub" id="feat-sub"></div></div>
+          <button class="x" data-close="feat" aria-label="Close">×</button></div>
+        <dl id="feat-dl"></dl>
+        <div class="actions"><button id="feat-fly">Fly here</button><a id="feat-link" target="_blank" rel="noopener"
+          style="flex:1;display:grid;place-items:center;font-size:13px;color:var(--blue)">Gazetteer page ↗</a></div>
+      </section>
       <section class="card" id="site" hidden>
         <div class="hd"><div><h3>Jezero crater</h3><div class="sub">Site marker · approximate crater centre</div></div>
           <button class="x" data-close="site" aria-label="Close">×</button></div>
@@ -328,6 +349,7 @@
       </section>
     </div>
 
+    <div id="toast" class="card" hidden role="status"></div>
     <div id="scale" hidden><span id="scale-label">—</span><div id="scalebar"></div></div>
 
     <section id="tour" class="card" hidden aria-live="polite">
@@ -413,7 +435,87 @@ function sampleGlobal(lon, lat) {
   const g = (x, y) => { const v = data[y * w + ((x % w) + w) % w]; return v === MOLA_NODATA ? mean : v; };
   return (g(x0, y0) * (1 - tx) + g(x0 + 1, y0) * tx) * (1 - ty) + (g(x0, y1) * (1 - tx) + g(x0 + 1, y1) * tx) * ty;
 }
-const baseHeight = (lon, lat) => globalDem ? sampleGlobal(lon, lat) : mean;
+// 463 m MOLA on demand: when the camera stops near the surface, 1° x 1° cells around the view centre are
+// read straight from the USGS global 463 m DEM with byte-range requests (the bucket allows CORS with
+// Range), and blend into the global grid. Same source as fetch-mola-global.sh, at full resolution.
+// Requests are latency-bound (~1 s each) and browsers allow 6 connections per host, so they are spread
+// over S3's four official hostnames for the same bucket (all send CORS headers): ~24 in flight.
+const MOLA463_PATH = 'mosaic/Mars_MGS_MOLA_DEM_mosaic_global_463m.tif';
+const MOLA463 = { urls: ['https://asc-pds-services.s3.us-west-2.amazonaws.com/',
+                         'https://s3.us-west-2.amazonaws.com/asc-pds-services/',
+                         'https://asc-pds-services.s3.dualstack.us-west-2.amazonaws.com/',
+                         'https://s3.dualstack.us-west-2.amazonaws.com/asc-pds-services/'].map(u => u + MOLA463_PATH),
+                  w: 46080, h: 23040, first: 184973, ppd: 128 };
+const CELL_PX = 132;                        // 128 px per degree plus a 2 px apron for bilinear across cells
+const CELL_FEATHER = 0.083;                 // ° blend into the global grid where a neighbour cell is missing
+const MAX_CELLS = 64;
+const cells = new Map();                    // "lon0,lat0" -> { lon0, lat0, data: Int16Array }
+const cellKey = (i, j) => `${i},${j}`;
+const cellAt = (lon, lat) => cells.get(cellKey(Math.floor(lon), Math.floor(lat)));
+// Pixel centres of the 463 m DEM sit at -180 + c/128 °E and about 90 - (r + 0.25)/128 °N (from its geotransform)
+const colOf = lon => (lon + 180) * MOLA463.ppd;
+const rowOf = lat => (90 - lat) * MOLA463.ppd - 0.25;
+function sampleCell(c, lon, lat) {
+  const fx = colOf(lon) - c.c0, fy = rowOf(lat) - c.r0;
+  const x0 = Math.min(Math.max(Math.floor(fx), 0), CELL_PX - 2), y0 = Math.min(Math.max(Math.floor(fy), 0), CELL_PX - 2);
+  const tx = fx - x0, ty = fy - y0, g = (x, y) => c.data[y * CELL_PX + x];
+  return (g(x0, y0) * (1 - tx) + g(x0 + 1, y0) * tx) * (1 - ty) + (g(x0, y0 + 1) * (1 - tx) + g(x0 + 1, y0 + 1) * tx) * ty;
+}
+// 1 inside a cell; falls to 0 at an edge whose neighbour isn't loaded
+function cellWeight(c, lon, lat) {
+  let t = 1;
+  const edges = [[lon - c.lon0, -1, 0], [c.lon0 + 1 - lon, 1, 0], [lat - c.lat0, 0, -1], [c.lat0 + 1 - lat, 0, 1]];
+  for (const [d, di, dj] of edges) if (!cells.has(cellKey(c.lon0 + di, c.lat0 + dj))) t = Math.min(t, d / CELL_FEATHER);
+  return Math.min(Math.max(t, 0), 1);
+}
+let detailOn = true;
+function baseHeight(lon, lat) {
+  const g = globalDem ? sampleGlobal(lon, lat) : mean;
+  const c = detailOn && cellAt(lon, lat);
+  if (!c) return g;
+  const t = cellWeight(c, lon, lat);
+  return t === 1 ? sampleCell(c, lon, lat) : g + (sampleCell(c, lon, lat) - g) * t;
+}
+// Fetch an nx x ny block of cells whose south-west corner is (i0, j0), one range request per row
+async function loadCells(i0, j0, nx, ny) {
+  // Block spans the cells plus their aprons: columns colOf(i0)-1 .. colOf(i0+nx)+2, matching rows
+  const cBase = Math.round(colOf(i0)) - 1, rBase = Math.floor(rowOf(j0 + ny)) - 1;
+  const wpx = nx * MOLA463.ppd + 4, hpx = ny * MOLA463.ppd + 4;
+  if (cBase < 0 || cBase + wpx > MOLA463.w || rBase < 0 || rBase + hpx > MOLA463.h) return 0;
+  const block = new Int16Array(wpx * hpx);
+  let next = 0;
+  async function worker(n) {
+    const url = MOLA463.urls[n % MOLA463.urls.length];
+    while (next < hpx) {
+      const k = next++, start = MOLA463.first + ((rBase + k) * MOLA463.w + cBase) * 2;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const res = await fetch(url, { headers: { Range: `bytes=${start}-${start + wpx * 2 - 1}` } });
+          if (res.status !== 206) throw new Error(`HTTP ${res.status}`);
+          block.set(new Int16Array(await res.arrayBuffer()), k * wpx);
+          break;
+        } catch (e) { if (attempt >= 3) throw e; await new Promise(r => setTimeout(r, 500 * 2 ** attempt)); }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 24 }, (_, n) => worker(n)));
+  let added = 0;
+  for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) {
+    const lon0 = i0 + a, lat0 = j0 + b, key = cellKey(lon0, lat0);
+    if (cells.has(key)) continue;
+    const c0 = Math.round(colOf(lon0)) - 1, r0 = Math.floor(rowOf(lat0 + 1)) - 1;
+    const data = new Int16Array(CELL_PX * CELL_PX);
+    for (let y = 0; y < CELL_PX; y++) {
+      const src = (r0 - rBase + y) * wpx + (c0 - cBase);
+      data.set(block.subarray(src, src + CELL_PX), y * CELL_PX);
+    }
+    for (let k = 0; k < data.length; k++) if (data[k] === MOLA_NODATA) data[k] = Math.round(mean);
+    cells.set(key, { lon0, lat0, c0, r0, data });
+    added++;
+  }
+  while (cells.size > MAX_CELLS) cells.delete(cells.keys().next().value);
+  return added;
+}
 
 // Edge feather, inward only: the outer FEATHER degrees of the 463 m crop blend linearly into the base
 // surface (global MOLA, or the flat placeholder without it), so nothing outside the crop is extrapolated.
@@ -436,7 +538,7 @@ const ell = C.Ellipsoid.MARS;
 C.Ellipsoid.default = ell;
 const tiling = new C.GeographicTilingScheme({ ellipsoid: ell });
 const N = 65;
-const terrainProvider = new C.CustomHeightmapTerrainProvider({
+const makeTerrainProvider = () => new C.CustomHeightmapTerrainProvider({
   width: N, height: N, tilingScheme: tiling, ellipsoid: ell,
   credit: 'MOLA MEGDR, NASA PDS',
   callback: (x, y, level) => {
@@ -451,6 +553,7 @@ const terrainProvider = new C.CustomHeightmapTerrainProvider({
     return out;
   },
 });
+let terrainProvider = makeTerrainProvider();
 const flatTerrain = new C.EllipsoidTerrainProvider({ ellipsoid: ell });
 
 const viewer = new C.Viewer('c', {
@@ -617,6 +720,13 @@ function pickDeg(win) {
 // ---------- Layers ----------
 const bind = (id, fn) => { const el = $(id); el.onchange = () => fn(el.checked); fn(el.checked); };
 bind('l-terrain', on => { viewer.terrainProvider = on ? terrainProvider : flatTerrain; });
+// Rebuild the terrain provider so Cesium re-requests tiles after new height data arrives
+function refreshTerrain() {
+  terrainProvider = makeTerrainProvider();
+  if ($('l-terrain').checked) viewer.terrainProvider = terrainProvider;
+  placeNames();
+}
+$('l-detail').onchange = () => { detailOn = $('l-detail').checked; if (cells.size) refreshTerrain(); };
 bind('l-viking', on => { vikingLayer.show = on; });
 bind('l-elev', on => { elevLayer.show = on; });
 function applyCtx() {
@@ -672,6 +782,62 @@ $('site-dl').innerHTML = `
     <small>≈${ctxEW.toFixed(0)} × ${ctxNS.toFixed(0)} km${ctxLayer ? '' : ' · not loaded'}</small></dd>
   <dt>Marker in CTX</dt><dd>${inBox(CTX, SITE.lon, SITE.lat) ? 'Yes' : 'No'}</dd>`;
 
+// ---------- Place names ----------
+// IAU/USGS Gazetteer (fetch-names.sh). Each name shows once the camera is within ~12x its feature's
+// diameter (120 km minimum). Jezero is skipped: the site marker already labels it.
+let names = [];
+try { const r = await fetch('data/mars_names.json'); if (r.ok) names = await r.json(); } catch (e) {}
+const nameLabels = scene.primitives.add(new C.LabelCollection({ scene }));
+const nameRefs = [];
+for (let i = 0; i < names.length; i++) {
+  const f = names[i];
+  if (f.n === 'Jezero') continue;
+  const big = f.d >= 1000, mid = f.d >= 150;
+  nameRefs.push([nameLabels.add({
+    id: { featureIdx: i }, text: big ? f.n.toUpperCase() : f.n,
+    font: big ? '600 14px Roboto, system-ui, sans-serif' : mid ? '600 13px Roboto, system-ui, sans-serif' : '12px Roboto, system-ui, sans-serif',
+    fillColor: big ? C.Color.fromCssColorString('#ffe9a8') : C.Color.WHITE,
+    outlineColor: C.Color.BLACK, outlineWidth: 3, style: C.LabelStyle.FILL_AND_OUTLINE,
+    horizontalOrigin: C.HorizontalOrigin.CENTER, verticalOrigin: C.VerticalOrigin.CENTER,
+    distanceDisplayCondition: new C.DistanceDisplayCondition(0, Math.min(Math.max(f.d * 12000, 120e3), 9.5e6)),
+    disableDepthTestDistance: 3e5,
+  }), f]);
+}
+// Put each label on the rendered surface (terrain height x exaggeration, plus a little lift)
+function placeNames() {
+  const exag = scene.verticalExaggeration, on = $('l-terrain').checked;
+  for (const [label, f] of nameRefs)
+    label.position = C.Cartesian3.fromDegrees(f.lon, f.lat, (on ? height(f.lon, f.lat) * exag : 0) + 400, ell);
+}
+placeNames();
+bind('l-names', on => { nameLabels.show = on; });
+if (!names.length) {
+  $('names-meta').textContent = 'Not found. Run fetch-names.sh to download them.';
+  $('l-names').checked = false; $('l-names').disabled = true; $('row-names').classList.add('disabled');
+}
+// Great-circle distance on the Mars sphere, km
+function gcKm(lon1, lat1, lon2, lat2) {
+  const r = Math.PI / 180, a = Math.sin((lat2 - lat1) * r / 2) ** 2 +
+    Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin((lon2 - lon1) * r / 2) ** 2;
+  return 2 * R_MARS / 1000 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+let shownFeature = null;
+function showFeature(i) {
+  const f = names[i];
+  shownFeature = f;
+  $('feat-name').textContent = f.n;
+  $('feat-sub').textContent = `${f.t}${f.q ? ' · ' + f.q + ' quadrangle' : ''}`;
+  $('feat-dl').innerHTML = `
+    <dt>Type</dt><dd>${f.t}</dd>
+    <dt>Diameter</dt><dd>${f.d ? f.d.toLocaleString('en-US') + ' km' : '—'}</dd>
+    <dt>Centre</dt><dd>${fmtLat(f.lat)}<br>${fmtLon(f.lon)}</dd>
+    <dt>Named after</dt><dd style="font-family:inherit">${f.o ? f.o.replace(/</g, '&lt;') : '—'}</dd>
+    <dt>Status</dt><dd style="font-family:inherit">${f.a}${f.y ? ', ' + f.y : ''}</dd>
+    <dt>Source</dt><dd style="font-family:inherit">IAU / USGS Gazetteer of Planetary Nomenclature</dd>`;
+  $('feat-link').href = f.u || 'https://planetarynames.wr.usgs.gov/';
+  $('feat').hidden = false;
+}
+
 // ---------- Terrain inspector ----------
 let inspected = null;
 function inspect(lon, lat) {
@@ -680,28 +846,69 @@ function inspect(lon, lat) {
   pickEnt.show = true;
   const inDem = inBox(BOX, lon, lat), inCtx = inBox(CTX, lon, lat);
   const feathered = inDem && featherWeight(lon, lat) < 1;
+  const cell = !inDem && detailOn && cellAt(lon, lat);
   const toward = globalDem ? 'the global MOLA grid' : 'the placeholder';
-  const elev = inDem
+  const elev = cell
+    ? `${fmtM(sampleCell(cell, lon, lat))}<small>MOLA 463 m, loaded on demand from the USGS global DEM. Relative to the MOLA areoid.</small>`
+    : inDem
     ? `${fmtM(sampleDem(lon, lat))}<small>MOLA crop, bilinear between 463 m posts. Relative to the MOLA areoid.${
         feathered ? ` In the 5 km edge band: the 3D surface here is blended toward ${toward}; this value is the crop's.` : ''}</small>`
     : globalDem
       ? `${fmtM(sampleGlobal(lon, lat))}<small>Global MOLA grid, bilinear between ~${globalKm.toFixed(1)} km posts. Coarse: local relief is smoothed out. Relative to the MOLA areoid.</small>`
       : `—<small>No DEM data here. The surface shown is a flat placeholder.</small>`;
-  const sources = [inDem && 'MOLA 463 m', !inDem && globalDem && `MOLA ~${globalKm.toFixed(1)} km`,
+  const sources = [inDem && 'MOLA 463 m (Jezero crop)', cell && 'MOLA 463 m (loaded on demand)',
+                   !inDem && !cell && globalDem && `MOLA ~${globalKm.toFixed(1)} km`,
                    inCtx && ctxLayer && 'CTX 6 m', 'Viking colour (Trek)'].filter(Boolean);
   $('insp-dl').innerHTML = `
     <dt>Latitude</dt><dd>${fmtLat(lat)}</dd>
     <dt>Longitude</dt><dd>${fmtLon(lon)}</dd>
     <dt>Elevation ${inDem || globalDem ? badge('src', 'MOLA') : ''}</dt><dd>${elev}</dd>
     <dt>From marker</dt><dd>${fmtDist(surfaceDist(SITE.lon, SITE.lat, lon, lat))}<small>Surface distance on the Mars ellipsoid</small></dd>
+    ${terrainStats(lon, lat, inDem, cell)}
+    ${nearestNames(lon, lat)}
     <dt>Data here</dt><dd>${sources.join(' · ')}</dd>`;
   $('insp').hidden = false;
+}
+
+// Slope and local relief from the finest elevation source at the point (no feathering: real values)
+function terrainStats(lon, lat, inDem, cell) {
+  const src = inDem ? (x, y) => sampleDem(x, y) : cell ? (x, y) => sampleCell(cell, x, y)
+            : globalDem ? (x, y) => sampleGlobal(x, y) : null;
+  if (!src) return '';
+  const res = inDem || cell ? 463 : globalKm * 1000;
+  const dLat = res / R_MARS * 180 / Math.PI, dLon = dLat / Math.max(Math.cos(lat * Math.PI / 180), 0.05);
+  const gx = (src(lon + dLon, lat) - src(lon - dLon, lat)) / (2 * res);
+  const gy = (src(lon, lat + dLat) - src(lon, lat - dLat)) / (2 * res);
+  const slope = Math.atan(Math.hypot(gx, gy)) * 180 / Math.PI;
+  const rr = Math.max(5000, 2 * res), kLat = rr / R_MARS * 180 / Math.PI, kLon = kLat / Math.max(Math.cos(lat * Math.PI / 180), 0.05);
+  let lo = Infinity, hi = -Infinity;
+  for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) {
+    const v = src(lon + kLon * a / 4, lat + kLat * b / 4); if (v < lo) lo = v; if (v > hi) hi = v;
+  }
+  return `<dt>Slope ${badge('der', 'DERIVED')}</dt><dd>${slope.toFixed(1)}°<small>Over a ${fmtDist(2 * res)} baseline.${
+            res > 1000 ? ' Coarse grid: real slopes are steeper.' : ''}</small></dd>
+    <dt>Local relief</dt><dd>${fmtM(hi - lo)}<small>Range ${fmtM(lo)} to ${fmtM(hi)} within ${fmtDist(rr)}</small></dd>`;
+}
+// The named feature the point lies in (smallest containing one), and the nearest other one
+function nearestNames(lon, lat) {
+  if (!names.length) return '';
+  let inside = null, near = null, nearD = Infinity;
+  for (const f of names) {
+    const d = gcKm(lon, lat, f.lon, f.lat);
+    if (f.d && d <= f.d / 2) { if (!inside || f.d < inside.f.d) inside = { f, d }; }
+    else if (d < nearD) { nearD = d; near = f; }
+  }
+  const nm = f => `${f.n.replace(/</g, '&lt;')}<small>${f.t}${f.d ? ', ' + f.d.toLocaleString('en-US') + ' km' : ''}</small>`;
+  return (inside ? `<dt>Inside</dt><dd style="font-family:inherit">${nm(inside.f)}</dd>` : '') +
+    (near ? `<dt>Nearest name</dt><dd style="font-family:inherit">${near.n.replace(/</g, '&lt;')}<small>${near.t}, ${
+      Math.round(nearD).toLocaleString('en-US')} km from the centre</small></dd>` : '');
 }
 
 const handler = new C.ScreenSpaceEventHandler(scene.canvas);
 handler.setInputAction(e => {
   const picked = scene.pick(e.position);
   if (picked?.id === siteEnt) { $('site').hidden = false; return; }
+  if (picked?.id?.featureIdx !== undefined) { showFeature(picked.id.featureIdx); return; }
   if (toolMode === 'pan') return;
   const p = pickDeg(e.position);
   if (!p) return;
@@ -718,7 +925,8 @@ handler.setInputAction(e => {
   $('hint').hidden = true;
 }, C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
 handler.setInputAction(e => {
-  scene.canvas.style.cursor = scene.pick(e.endPosition)?.id === siteEnt ? 'pointer'
+  const hov = scene.pick(e.endPosition)?.id;
+  scene.canvas.style.cursor = hov === siteEnt || hov?.featureIdx !== undefined ? 'pointer'
     : toolMode === 'inspect' ? 'crosshair' : toolMode === 'fly' ? 'zoom-in' : '';
 }, C.ScreenSpaceEventType.MOUSE_MOVE);
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => {
@@ -866,6 +1074,7 @@ $('zoom-out').onclick = () => zoomBy(-1);
 // ---------- Exaggeration ----------
 function setExag(v) {
   scene.verticalExaggeration = v;
+  placeNames();
   $('ex').value = v;
   $('exv').textContent = `${(+v).toFixed(1)}×`;
 }
@@ -906,11 +1115,110 @@ scene.postRender.addEventListener(() => {
   $('scale').hidden = false;
 });
 
+// ---------- Lat/lon grid ----------
+// Redrawn when the camera stops: lines over the visible area at a spacing picked from the altitude,
+// labelled along the parallel and meridian through the view centre. East longitude 0–360°.
+const gridDS = new C.CustomDataSource('grid');
+viewer.dataSources.add(gridDS);
+const GRID_STEPS = [30, 15, 10, 5, 2, 1, 0.5, 0.25];
+const gridColor = C.Color.WHITE.withAlpha(0.35);
+const fmtGridLat = v => `${Math.abs(+v.toFixed(2))}°${v > 0 ? 'N' : v < 0 ? 'S' : ''}`;
+const fmtGridLon = v => `${+(((v % 360) + 360) % 360).toFixed(2)}°E`;
+function drawGrid() {
+  gridDS.entities.removeAll();
+  if (!$('l-grid').checked) return;
+  const w = scene.canvas.clientWidth, hgt = scene.canvas.clientHeight;
+  const centre = pickDeg(new C.Cartesian2(w / 2, hgt / 2));
+  const alt = centre ? C.Cartesian3.distance(camera.positionWC, C.Cartesian3.fromDegrees(centre.lon, centre.lat, 0, ell))
+                     : camera.positionCartographic.height;
+  const r = camera.computeViewRectangle(ell);
+  let W = -180, E = 180, S = -90, N = 90;
+  if (r && r.east > r.west) { W = C.Math.toDegrees(r.west); E = C.Math.toDegrees(r.east); }
+  if (r) { S = C.Math.toDegrees(r.south); N = C.Math.toDegrees(r.north); }
+  // Spacing from the altitude, then coarsened until at most ~24 lines cross the view each way
+  let k = alt > 6e6 ? 0 : alt > 2.5e6 ? 1 : alt > 1.2e6 ? 2 : alt > 5e5 ? 3 : alt > 2e5 ? 4 : alt > 8e4 ? 5 : alt > 3.5e4 ? 6 : 7;
+  while (k > 0 && Math.max((E - W) / GRID_STEPS[k], (N - S) / GRID_STEPS[k]) > 24) k--;
+  const step = GRID_STEPS[k];
+  const s = Math.max(Math.floor(S / step) * step, -88), n = Math.min(Math.ceil(N / step) * step, 88);
+  const wl = Math.floor(W / step) * step, el = Math.ceil(E / step) * step;
+  const cLat = centre ? Math.min(Math.max(centre.lat, s), n) : 0, cLon = centre ? centre.lon : (W + E) / 2;
+  const lbl = (text, lon, lat, below) => gridDS.entities.add({ position: C.Cartesian3.fromDegrees(lon, lat, 0, ell),
+    label: { text, font: '500 11px Roboto, system-ui, sans-serif', fillColor: C.Color.WHITE, showBackground: true,
+             backgroundColor: C.Color.BLACK.withAlpha(0.45), backgroundPadding: new C.Cartesian2(4, 2),
+             pixelOffset: new C.Cartesian2(below ? 0 : 6, below ? 10 : 0),
+             horizontalOrigin: below ? C.HorizontalOrigin.CENTER : C.HorizontalOrigin.LEFT,
+             heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY } });
+  for (let lon = wl; lon <= el + 1e-9; lon += step) {
+    gridDS.entities.add({ polyline: { positions: C.Cartesian3.fromDegreesArray([lon, s, lon, n], ell),
+      width: 1, material: gridColor, clampToGround: true } });
+    lbl(fmtGridLon(lon), lon, cLat, true);
+  }
+  for (let lat = s; lat <= n + 1e-9; lat += step) {
+    const pts = [];
+    for (let lon = wl; lon <= el + 1e-9; lon += Math.max(step / 4, (el - wl) / 90)) pts.push(lon, lat);
+    pts.push(el, lat);
+    gridDS.entities.add({ polyline: { positions: C.Cartesian3.fromDegreesArray(pts, ell),
+      width: 1, material: gridColor, clampToGround: true, arcType: C.ArcType.RHUMB } });
+    lbl(fmtGridLat(lat), cLon, lat, false);
+  }
+}
+$('l-grid').onchange = drawGrid;
+
+// ---------- Sharper terrain on demand ----------
+const toast = (msg, ms) => {
+  $('toast').textContent = msg; $('toast').hidden = !msg;
+  clearTimeout(toast.t); if (msg && ms) toast.t = setTimeout(() => { $('toast').hidden = true; }, ms);
+};
+let detailBusy = false;
+async function maybeLoadDetail() {
+  if (detailBusy || !detailOn || !$('l-terrain').checked) return;
+  const w = scene.canvas.clientWidth, h = scene.canvas.clientHeight;
+  const c = pickDeg(new C.Cartesian2(w / 2, h / 2));
+  if (!c || Math.abs(c.lat) > 84) return;
+  const lon = ((c.lon + 540) % 360) - 180;
+  const alt = C.Cartesian3.distance(camera.positionWC, C.Cartesian3.fromDegrees(lon, c.lat, 0, ell));
+  if (alt > 7e5) return;
+  const i0 = Math.floor(lon) - 1, j0 = Math.floor(c.lat) - 1;
+  let missing = 0;
+  for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) if (!cells.has(cellKey(i0 + a, j0 + b))) missing++;
+  if (!missing) return;
+  detailBusy = true;
+  const span = `${fmtGridLat(j0)}–${fmtGridLat(j0 + 3)}, ${fmtGridLon(i0)}–${fmtGridLon(i0 + 3)}`;
+  try {
+    const t0 = performance.now();
+    let added = 0;
+    // The cell under the view centre first, so what you look at sharpens soonest; then its neighbours
+    if (!cells.has(cellKey(i0 + 1, j0 + 1))) {
+      toast(`Loading 463 m MOLA terrain at the view centre…`);
+      added += await loadCells(i0 + 1, j0 + 1, 1, 1);
+      if (added) refreshTerrain();
+    }
+    if (missing > 1 || !added) {
+      toast(`Loading 463 m MOLA terrain around it: ${span}…`);
+      const more = await loadCells(i0, j0, 3, 3);
+      added += more;
+      if (more) refreshTerrain();
+    }
+    toast(added ? `Sharper terrain loaded: ${span} (${((performance.now() - t0) / 1000).toFixed(1)} s)` : '', 3500);
+  } catch (e) {
+    toast(`Couldn't load sharper terrain (${e.message}). Showing the ~7 km global grid.`, 6000);
+  } finally { detailBusy = false; }
+}
+camera.moveEnd.addEventListener(() => { drawGrid(); maybeLoadDetail(); });
+
+$('feat-fly').onclick = () => {
+  const f = shownFeature;
+  if (!f) return;
+  stopTour(); stopOrbit();
+  ensure3D().then(() => flyAim({ lon: f.lon, lat: f.lat, heading: C.Math.toDegrees(camera.heading),
+    range: Math.min(Math.max((f.d || 20) * 2200, 6000), 4e6), pitch: f.d > 700 ? -90 : -50 }, 2.2));
+};
+
 // ---------- Explore Jezero ----------
 const STEPS = [
   { title: 'Jezero crater in context', aim: { lon: 77.6, lat: 18.4, range: 110000, heading: 0, pitch: -35 },
     layers: { 'l-elev': true },
-    text: `An impact crater about 45 km across on the western edge of Isidis Planitia. Relief comes from the MOLA
+    text: `An impact crater 47.5 km across (IAU gazetteer) on the western edge of Isidis Planitia. Relief comes from the MOLA
            463 m DEM (NASA PDS), drawn with vertical exaggeration; on the crop, colours encode elevation.` },
   { title: 'Crater floor and rim', aim: { lon: 77.6, lat: 18.4, range: 42000, heading: 315, pitch: -18 },
     layers: { 'l-elev': true },
@@ -1006,8 +1314,9 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') stopTour(); 
 camera.setView({ destination: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, 12e6, ell) });
 syncMode();
 syncMapType();
+drawGrid();
 setTimeout(() => { if (!tour.on) goJezero(); }, 1500);
-status(`MOLA ${dem.w}×${dem.h} · global ${globalDem ? `${globalDem.w}×${globalDem.h}` : 'missing'} · CTX ${ctxLayer ? `${CTX_PX.w}×${CTX_PX.h}` : 'missing'} · Cesium ${C.VERSION}`);
+status(`MOLA ${dem.w}×${dem.h} · names ${names.length} · global ${globalDem ? `${globalDem.w}×${globalDem.h}` : 'missing'} · CTX ${ctxLayer ? `${CTX_PX.w}×${CTX_PX.h}` : 'missing'} · Cesium ${C.VERSION}`);
 if (!globalDem) $('terrain-meta').textContent =
   '3D relief for the Jezero crop only (463 m/px). Global grid not found: run fetch-mola-global.sh. Elsewhere the globe is a flat placeholder.';
 window.smoke = { viewer, dem: { min, max, mean }, inspect, startTour, stopTour, showStep, tour, setTool };

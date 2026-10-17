@@ -12,6 +12,7 @@ Fetch the data once: the CTX texture (needs GDAL, or QGIS.app, plus Python with 
 sh frontend/cesium-jezero-smoke/fetch-ctx.sh
 sh frontend/cesium-jezero-smoke/fetch-mola-global.sh   # global relief, ~1.5 min
 sh frontend/cesium-jezero-smoke/colourise-ctx.sh       # colourised CTX, ~30 s, after fetch-ctx.sh
+sh frontend/cesium-jezero-smoke/fetch-names.sh         # IAU place names, a few seconds
 ```
 
 Then serve the **repo root** (the page reads `../../poc-qgis/`) and open the page in a visible tab:
@@ -50,6 +51,20 @@ Google-style controls). Its name, logo and Google branding are not reused, and t
     (~20°/s) until you press, drag or scroll on the map.
   - Free navigation still works everywhere: drag to pan, scroll or right-drag to zoom, Ctrl-drag or
     middle-drag to tilt and rotate. A hint chip shows these; "?" brings it back.
+- **Details anywhere on Mars:**
+  - **Sharper terrain where you fly:** when the camera stops within ~700 km of the surface, the page
+    loads full 463 m MOLA relief for the 1° cell under the view centre (~10–15 s), then the 3° × 3°
+    block around it (~30–45 s), straight from the USGS global DEM with byte-range requests, and blends
+    it into the ~7.4 km global grid. A message at the top of the map shows progress. Keeps up to 64
+    cells (~64 × 59 km × 59 km) in memory. Toggle: "Sharper terrain where you fly" under MOLA terrain.
+  - **Place names:** 2,052 official IAU names (Gazetteer of Planetary Nomenclature). Each appears once
+    the camera is within ~12× the feature's diameter. Click a name for its type, diameter, centre,
+    quadrangle, what it's named after, approval status, and a link to its gazetteer page.
+  - **Lat/lon grid:** planetocentric latitude and east longitude 0–360°, spacing 30° down to 0.25° by
+    zoom, labelled through the view centre. Redrawn when the camera stops.
+  - **Inspector extras:** slope (from the finest elevation source at the point, over a 2-post
+    baseline, `DERIVED`), local relief within 5 km (or more on the coarse grid), the smallest named
+    feature the point lies in, and the nearest other named feature.
 - **Map controls:**
   - Top left: Navigate / Inspect / Fly to tools, zoom in/out, reset (Jezero overview, north up, 3D),
     compass (click for north up), "?" for camera help.
@@ -102,12 +117,22 @@ Below 760 px wide, the panel stacks above the map.
 - **Jezero imagery:** Mars 2020 Terrain Relative Navigation CTX orthomosaic (Fergason et al., USGS
   Astrogeology, from NASA MRO CTX images), 6 m/px, 5322 × 5040 px, 77.16–77.70° E, 18.21–18.72° N,
   ≈30 × 30 km. If `data/` is missing, the page runs without it.
+- **On-demand 463 m terrain:** the same USGS MOLA global DEM, read in the browser. Rows are fetched as
+  byte ranges (the bucket sends CORS headers and allows `Range`), spread over S3's four official
+  hostnames for the bucket because each request is latency-bound (~1 s) and browsers allow 6
+  connections per host. Checked against the source pixels: the page's value at 17.5° N, 76.5° E
+  (−2,142 m) lies between its four neighbouring posts (−2,163 to −2,135 m).
+- **Place names:** IAU / USGS Gazetteer of Planetary Nomenclature, Mars centre points, via
+  `fetch-names.sh` → `data/mars_names.json` (430 KB, gitignored). The gazetteer gives Jezero as
+  47.5 km across, centred at 77.69° E, 18.41° N; the site marker (77.6° E, 18.4° N) is approximate.
 - No Cesium ion: `baseLayer: false`, `geocoder: false`, no access token.
 
 ## Known limits
 
 - The Jezero DEM is a 1° box, about 11% of the 200 km exploration zone. Outside it, relief is the
   ~7.4 km global grid, which smooths out anything smaller than tens of kilometres.
+- On-demand terrain needs internet and takes ~10–45 s per area; it stops loading in background tabs,
+  and cells within ~2° of ±180° longitude or beyond ±84° latitude aren't loaded.
 - Global imagery depends on trek.nasa.gov at demo time. Mirroring the tiles locally (levels 0–5,
   ~120 MB) would remove that dependency.
 - The edge feather flattens the outermost ~5 km of real relief. CTX's western edge sits about
