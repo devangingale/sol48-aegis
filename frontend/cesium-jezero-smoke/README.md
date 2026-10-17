@@ -106,6 +106,13 @@ Below 760 px wide, the panel stacks above the map.
   terrain level 5 inward, so zoomed-in views get ~4× finer texture than Viking alone. Greyscale; its
   brightness is daytime surface temperature (rock vs dust), not visible colour. Sub-layer
   "THEMIS 100 m detail".
+- **Optional global CTX, ~5 m (third-party host):** the CTX global mosaic (NASA MRO CTX images,
+  Caltech Murray Lab mosaic, uncontrolled) down to ~5 m/px over ~99% of Mars. Listed on NASA Mars
+  Trek, but the tiles are served by **Esri ArcGIS** (`astro.arcgis.com`), so the sub-layer
+  "CTX ~5 m, global" is **off by default** and tagged `THIRD-PARTY HOST`. 512 px tiles, 2 × 1 at
+  level 0 on the Mars 2000 sphere, levels 0–12; drawn at 85% from terrain level 6 inward. Being
+  uncontrolled, it can be offset by tens of metres from MOLA. A spot check of 20 tiles found one
+  truncated on the server (browsers draw the part that arrived).
 - **Rendering resolution:** the viewer renders at the display's full pixel density
   (`useBrowserRecommendedResolution: false`; Cesium otherwise halves it on Retina screens) and uses
   `globe.maximumScreenSpaceError = 1.5` (default 2) for finer terrain and imagery levels.

@@ -87,6 +87,7 @@
   .b-src { background: var(--src-bg); color: var(--src); }
   .b-der { background: var(--der-bg); color: var(--der); }
   .b-ovl { background: var(--ovl-bg); color: var(--ovl); }
+  .b-3p { background: #fce8e6; color: #b3261e; }
   .legend { background: #fff; padding: 12px; }
   .lg-h { font-weight: 500; margin: 12px 0 5px; }
   .lg-h:first-child { margin-top: 0; }
@@ -245,6 +246,9 @@
     <label class="layer sub"><input type="checkbox" id="l-themis" checked>
       <span class="name">THEMIS 100 m detail<span class="badge b-src">SOURCE</span></span>
       <span class="meta">Mars Odyssey daytime infrared mosaic, down to ~80 m/px, blended at 70% over Viking when zoomed in. Brightness is surface temperature, not visible colour.</span></label>
+    <label class="layer sub"><input type="checkbox" id="l-ctxg">
+      <span class="name">CTX ~5 m, global<span class="badge b-src">SOURCE</span><span class="badge b-3p">THIRD-PARTY HOST</span></span>
+      <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Greyscale.</span></label>
     <label class="layer"><input type="checkbox" id="l-elev">
       <span class="name">Elevation + hillshade<span class="badge b-der">DERIVED</span></span>
       <span class="meta">Colour from MOLA elevation, shaded by a hillshade from the same DEM.</span></label>
@@ -612,6 +616,26 @@ const themisLayer = viewer.imageryLayers.addImageryProvider(new C.UrlTemplateIma
 }));
 themisLayer.alpha = 0.7;
 themisLayer.minimumTerrainLevel = 5;
+
+// Optional ~5 m global CTX mosaic (NASA MRO CTX images, Caltech Murray Lab mosaic). Mars Trek lists it,
+// but the tiles come from Esri's ArcGIS servers, a third-party host, so it's off by default and labelled.
+// Esri grid: 512 px tiles, 2 x 1 at level 0 on the Mars 2000 sphere; level 12 ≈ 5 m/px. Uncontrolled
+// mosaic: positions can be off by tens of metres relative to MOLA.
+const ESRI_CTX = 'https://astro.arcgis.com/arcgis/rest/services/OnMars/CTX/MapServer/tile/{z}/{y}/{x}';
+const ctxGlobalProvider = new C.UrlTemplateImageryProvider({
+  url: ESRI_CTX,
+  tilingScheme: new C.GeographicTilingScheme({ ellipsoid: ell }),
+  tileWidth: 512, tileHeight: 512, maximumLevel: 12,
+  credit: 'CTX global mosaic: NASA/JPL/MSSS, Caltech Murray Lab · tiles: Esri ArcGIS (third-party host)',
+});
+let ctxGlobalErrors = 0;
+ctxGlobalProvider.errorEvent.addEventListener(() => {
+  if (++ctxGlobalErrors === 5) $('ctxg-meta').textContent += ' Some tiles failed to load from astro.arcgis.com.';
+});
+const ctxGlobalLayer = viewer.imageryLayers.addImageryProvider(ctxGlobalProvider);
+ctxGlobalLayer.alpha = 0.85;
+ctxGlobalLayer.minimumTerrainLevel = 6;
+ctxGlobalLayer.show = false;
 // Our click handler owns selection; drop Cesium's double-click-to-track
 viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
 
@@ -749,6 +773,7 @@ function refreshTerrain() {
 $('l-detail').onchange = () => { detailOn = $('l-detail').checked; if (cells.size) refreshTerrain(); };
 bind('l-viking', on => { vikingLayer.show = on; });
 bind('l-themis', on => { themisLayer.show = on; });
+bind('l-ctxg', on => { ctxGlobalLayer.show = on; });
 bind('l-elev', on => { elevLayer.show = on; });
 function applyCtx() {
   const on = $('l-ctx').checked, colour = $('l-ctx-colour').checked && !!ctxColourLayer;
@@ -1291,7 +1316,7 @@ function startTour() {
   stopOrbit();
   $('hint').hidden = true;
   tour.on = true; tour.playing = true;
-  tour.saved = ['l-terrain', 'l-viking', 'l-themis', 'l-elev', 'l-ctx', 'l-ctx-colour', 'l-cov', 'l-zone'].map(id => [id, $(id).checked]);
+  tour.saved = ['l-terrain', 'l-viking', 'l-themis', 'l-ctxg', 'l-elev', 'l-ctx', 'l-ctx-colour', 'l-cov', 'l-zone'].map(id => [id, $(id).checked]);
   $('t-play').textContent = '❚❚'; $('t-play').setAttribute('aria-label', 'Pause');
   $('tour').hidden = false;
   $('explore').textContent = '■ Stop Guided Tour';
