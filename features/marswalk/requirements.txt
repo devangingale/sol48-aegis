@@ -1,0 +1,17 @@
+# Marswalk backend — Python 3.11
+numpy
+rasterio
+pyproj
+xarray
+netCDF4
+geopandas
+pyogrio
+shapely
+matplotlib
+pyyaml
+marstime
+pytest
+fastapi
+uvicorn
+httpx
+scipy

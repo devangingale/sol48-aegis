@@ -1,0 +1,98 @@
+[
+  {
+    "name": "team_route_refined",
+    "kind": "route",
+    "title": "1. Team plan: landing site -> delta top (1 m refined)",
+    "request": {
+      "start": {
+        "lon": 77.4509,
+        "lat": 18.4447
+      },
+      "goal": {
+        "lon": 77.34,
+        "lat": 18.4837
+      },
+      "eva_limit_h": null,
+      "season": null,
+      "refine_hirise": true,
+      "base": null
+    },
+    "endpoint": "/api/route"
+  },
+  {
+    "name": "perseverance_sol1110",
+    "kind": "route",
+    "title": "2. Landing site -> Perseverance sol-1110 stop (20 m)",
+    "request": {
+      "start": {
+        "lon": 77.4509,
+        "lat": 18.4447
+      },
+      "goal": {
+        "lon": 77.3232,
+        "lat": 18.491
+      },
+      "eva_limit_h": null,
+      "season": null,
+      "refine_hirise": false,
+      "base": null
+    },
+    "endpoint": "/api/route"
+  },
+  {
+    "name": "dusty_season",
+    "kind": "route",
+    "title": "3. Same team walk in the dust-storm season (Ls 200)",
+    "request": {
+      "start": {
+        "lon": 77.4509,
+        "lat": 18.4447
+      },
+      "goal": {
+        "lon": 77.34,
+        "lat": 18.4837
+      },
+      "eva_limit_h": null,
+      "season": {
+        "mars_year": 39,
+        "ls": 200
+      },
+      "refine_hirise": false,
+      "base": null
+    },
+    "endpoint": "/api/route"
+  },
+  {
+    "name": "explore_landing_site",
+    "kind": "explore",
+    "title": "4. Explore: everywhere reachable from the habitat (8 h EVA)",
+    "request": {
+      "start": {
+        "lon": 77.4509,
+        "lat": 18.4447
+      },
+      "eva_limit_h": 8
+    },
+    "endpoint": "/api/explore"
+  },
+  {
+    "name": "gale_estimate",
+    "kind": "route",
+    "title": "5. Anywhere on Mars: Gale crater, Curiosity landing site (200 m estimate)",
+    "request": {
+      "start": {
+        "lon": 137.4417,
+        "lat": -4.5895
+      },
+      "goal": {
+        "lon": 137.38,
+        "lat": -4.68
+      },
+      "eva_limit_h": null,
+      "season": null,
+      "refine_hirise": false,
+      "base": null
+    },
+    "endpoint": "/api/route"
+  }
+]

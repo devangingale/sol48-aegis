@@ -1,0 +1,463 @@
+# Marswalk backend — ALL thresholds and assumptions live here.
+#
+# Every entry has:
+#   value  : the number (null = not decided yet; the phase that needs it will stop and ask)
+#   unit   : physical unit ("1" = dimensionless)
+#   source : a citation / URL, OR exactly the text "team assumption"
+#   reason : one line on why we use it
+# Optional:
+#   status : "proposed" = suggested by Claude, NOT yet agreed by the team
+#
+# tests/test_settings.py checks that every entry follows these rules.
+
+# ---------------------------------------------------------------- terrain
+terrain:
+  slope_easy_max:
+    value: 5
+    unit: deg
+    source: "Slopes along Apollo EVAs, Acta Astronautica (2024) — TODO: add authors + DOI"
+    reason: Apollo crews walked freely on slopes below this.
+  slope_medium_max:
+    value: 15
+    unit: deg
+    source: "Slopes along Apollo EVAs, Acta Astronautica (2024) — TODO: add authors + DOI"
+    reason: Upper end of slopes Apollo crews routinely walked.
+  slope_hard_max:
+    value: 20
+    unit: deg
+    source: "Slopes along Apollo EVAs, Acta Astronautica (2024) — TODO: add authors + DOI"
+    reason: Above this we treat terrain as no-go for a suited walker.
+  roughness_window:
+    value: 3
+    unit: pixels
+    source: team assumption
+    reason: 3x3 window (60 m on the 20 m DEM) for local std of elevation; smallest window that is not noise.
+    status: proposed
+  roughness_max:
+    value: null
+    unit: m
+    source: team assumption
+    reason: "Not used yet: at 20 m, roughness is dominated by DEM strip seams (Phase 1). Revisit with the 1 m HiRISE DTM."
+
+# ---------------------------------------------------------------- walking
+walking:
+  speed_easy:
+    value: 3.6
+    unit: km/h
+    source: team assumption
+    reason: Chosen inside the 1.4–5.7 km/h range Apollo crews actually walked (Apollo EVA study).
+  speed_medium:
+    value: 2.4
+    unit: km/h
+    source: team assumption
+    reason: Chosen inside the Apollo 1.4–5.7 km/h range.
+  speed_hard:
+    value: 1.4
+    unit: km/h
+    source: team assumption
+    reason: Bottom of the Apollo 1.4–5.7 km/h range.
+  apollo_speed_min:
+    value: 1.4
+    unit: km/h
+    source: "Slopes along Apollo EVAs, Acta Astronautica (2024) — TODO: add authors + DOI"
+    reason: Sanity bound — our speeds must stay inside the observed range.
+  apollo_speed_max:
+    value: 5.7
+    unit: km/h
+    source: "Slopes along Apollo EVAs, Acta Astronautica (2024) — TODO: add authors + DOI"
+    reason: Sanity bound — our speeds must stay inside the observed range.
+  naismith_climb_per_hour:
+    value: 600
+    unit: m
+    source: "Naismith's rule (W. W. Naismith, 1892): +1 h per 600 m of ascent"
+    reason: "Standard climb penalty. NOTE: slope already lowers speed per class, so adding Naismith is deliberately conservative."
+
+# ---------------------------------------------------------------- EVA
+eva:
+  limit:
+    value: 8
+    unit: h
+    source: team assumption
+    reason: Typical length of a single long spacewalk / Apollo 17 EVA order of magnitude.
+  stop_duration:
+    value: 20
+    unit: min
+    source: team assumption
+    reason: Time to photograph, describe and sample one site.
+  reserve_fraction:
+    value: 0.2
+    unit: "1"
+    source: team assumption
+    reason: "Share of the EVA limit kept unused as a safety margin (8 h x 0.8 = 6.4 h usable)."
+    status: proposed
+
+# ---------------------------------------------------------------- science
+science:
+  near_route:
+    value: 250
+    unit: m
+    source: team assumption
+    reason: A unit within this distance can be visited with a short detour.
+  max_stops:
+    value: 3
+    unit: count
+    source: "Team decision 2026-10-09: fewer stops (number 3 proposed)"
+    reason: "With 20 min stops, 3 stops + walk to the new goal fit the 6.4 h budget; 4 stops would need a goal at km <= 7.6."
+    status: proposed
+  min_gap:
+    value: 0.5
+    unit: km
+    source: team assumption
+    reason: Spreads stops along the route.
+  detour_speed:
+    value: 2.4
+    unit: km/h
+    source: team assumption
+    reason: Off-route detours to a nearby unit are walked at the medium-terrain speed (terrain not planned).
+  label_radius:
+    value: 1000
+    unit: m
+    source: team assumption
+    reason: A stop is labelled with the nearest SIM 3464 LocationFeatures type within this distance.
+  min_crossing:
+    value: 100
+    unit: m
+    source: team assumption
+    reason: Ignore units the route only clips at an edge.
+
+# ---------------------------------------------------------------- landing-site screen (Phase 9)
+landing_site:
+  max_abs_latitude:
+    value: 50
+    unit: deg
+    source: "NASA 2015 Human Landing Site / Exploration Zone criteria (First HLS Workshop for Human Missions to Mars, 2015) — TODO: add URL"
+    reason: Solar power and thermal limits.
+  max_elevation:
+    value: 2000
+    unit: m
+    source: "NASA 2015 Human Landing Site / Exploration Zone criteria — TODO: add URL"
+    reason: Enough atmosphere above the landing site for entry, descent and landing.
+  max_landing_slope:
+    value: 10
+    unit: deg
+    source: "NASA 2015 Human Landing Site / Exploration Zone criteria (~10 deg) — TODO: add URL"
+    reason: Lander stability at the landing zone.
+
+# ---------------------------------------------------------------- dust (Phase 5)
+dust:
+  variable:
+    value: cdod610
+    unit: name
+    source: "Montabone et al. 2015 Icarus doi:10.1016/j.icarus.2014.12.034; Montabone et al. 2020 JGR doi:10.1029/2019JE006111"
+    reason: "cdod610 = IR (9.3 um) absorption dust optical depth normalised to 610 Pa: comparable across places and years. cdodtot (actual column at the grid point) is reported alongside."
+    status: proposed
+  ls_bin_width:
+    value: 30
+    unit: deg
+    source: team assumption
+    reason: 12 Mars "months" of 30 deg Ls each.
+  go_max:
+    value: 0.3
+    unit: "1"
+    source: team assumption
+    reason: "GO if 90% of sols in the Ls bin are below this (non-storm background at Jezero: median 0.12-0.18, p90 0.26-0.34)."
+    status: proposed
+  caution_max:
+    value: 0.6
+    unit: "1"
+    source: team assumption
+    reason: "CAUTION up to this (regional-storm level); NO-GO above. 2x the GO limit."
+    status: proposed
+  global_storm_threshold:
+    value: 0.5
+    unit: "1"
+    source: team assumption
+    reason: "A grid cell counts as 'stormy' above this cdod610."
+    status: proposed
+  global_storm_area_fraction:
+    value: 0.5
+    unit: "1"
+    source: team assumption
+    reason: "A sol is a global-storm sol if more than this share of the 60S-60N area is stormy."
+    status: proposed
+  global_storm_min_sols:
+    value: 30
+    unit: sol
+    source: team assumption
+    reason: "A year has a global storm if ONE continuous episode of global-storm sols lasts at least this long. Calibrated so the rule finds the documented global storms MY25, MY28 (Montabone et al. 2015) and MY34 (Montabone et al. 2020) and nothing else."
+    status: proposed
+  global_storm_lat_band:
+    value: 60
+    unit: deg
+    source: team assumption
+    reason: "Area used for storm extent: 60S-60N (polar caps excluded)."
+  known_global_storm_years:
+    value: [25, 28, 34]
+    unit: Mars Year
+    source: "Montabone et al. 2015 Icarus doi:10.1016/j.icarus.2014.12.034 (MY25, MY28); Montabone et al. 2020 JGR doi:10.1029/2019JE006111 (MY34)"
+    reason: Used only to CHECK the detection rule, never as input to it.
+
+# ---------------------------------------------------------------- sun (Phase 6)
+sun:
+  min_elevation:
+    value: 20
+    unit: deg
+    source: team assumption
+    reason: "EVA only while the sun is at least this high: shorter shadows hide fewer hazards, less glare when walking towards the sun. Sensitivity for 10/15/20/30 deg is reported."
+    status: proposed
+  target_ls:
+    value: 90
+    unit: deg
+    source: team assumption
+    reason: "Northern summer: inside Ls 0-180, which was dust-GO at Jezero in all 13 Mars years (Phase 5)."
+    status: proposed
+  mars_year:
+    value: 39
+    unit: Mars Year
+    source: team assumption
+    reason: "Next Mars year (MY39 begins Oct 2026), so the demo date is a real future date; fixed so outputs are reproducible."
+    status: proposed
+  time_library:
+    value: marstime
+    unit: name
+    source: "marstime (Python, Mars24 algorithm of Allison & McEwen 2000, Planet. Space Sci. 48, 215) — checked: Perseverance landing 2021-02-18 20:44 UTC -> 15:53 LMST as reported by NASA"
+    reason: "Sun position and Mars local time. NOTE: marstime expects WEST longitude."
+
+# ---------------------------------------------------------------- radio line of sight (Phase 7)
+visibility:
+  base_antenna_height:
+    value: 3
+    unit: m
+    source: team assumption
+    reason: Antenna mast on the habitat, above local ground.
+    status: proposed
+  walker_antenna_height:
+    value: 2
+    unit: m
+    source: team assumption
+    reason: Suit antenna ~ top of a suited person's helmet/backpack.
+    status: proposed
+  relay_antenna_height:
+    value: 3
+    unit: m
+    source: team assumption
+    reason: Portable relay mast carried and set up on the route, if one is needed.
+    status: proposed
+  comms_plan:
+    value: "orbital relay + masts"
+    unit: name
+    source: "Team decision 2026-10-09"
+    reason: "Direct radio covers ~4% of the route; masts give continuous contact near base, an orbital relay (as Perseverance/Curiosity use) covers the rest."
+  max_masts:
+    value: 5
+    unit: count
+    source: team assumption
+    reason: "5 masts: 66% of the route in contact, continuous from base to km 3.7 (crater floor); each further mast adds little until all 12."
+    status: proposed
+  masts_predeployed:
+    value: true
+    unit: "1"
+    source: team assumption
+    reason: "Masts are placed by a rover before the EVA, so setting them up costs no EVA time."
+    status: proposed
+  coverage_margin:
+    value: 2000
+    unit: m
+    source: team assumption
+    reason: The CTX coverage map extends this far around the route.
+  mars_radius:
+    value: 3396190
+    unit: m
+    source: "Mars 2000 sphere radius used by the CTX DEM and HiRISE DTM (their CRS)"
+    reason: "Curvature: the ground drops d^2/(2R) below a straight line (~12 m over 9 km). No radio refraction (thin atmosphere)."
+
+# ---------------------------------------------------------------- routing (Phase 3)
+routing:
+  search_margin:
+    value: 1500
+    unit: m
+    source: team assumption
+    reason: Search area = box around start and goal plus this margin (from route_planner_v2.py).
+  safest_factor_medium:
+    value: 1.5
+    unit: "1"
+    source: team assumption
+    reason: "SAFEST route: time on medium slopes counts 1.5x when choosing the path (reported times stay real)."
+    status: proposed
+  safest_factor_hard:
+    value: 4
+    unit: "1"
+    source: team assumption
+    reason: "SAFEST route blocks hard cells completely; only if no hard-free path exists, hard time counts 4x instead."
+    status: proposed
+  science_bonus:
+    value: 0.3
+    unit: "1"
+    source: team assumption
+    reason: "SCIENCE route: time inside a priority-5 unit counts (1 - 0.3) = 0.7x; priority 1 = no bonus."
+    status: proposed
+  hirise_corridor_halfwidth:
+    value: 150
+    unit: m
+    source: team assumption
+    reason: HiRISE re-planning is allowed this far either side of the CTX route.
+    status: proposed
+  hirise_slope_window:
+    value: 3
+    unit: pixels
+    source: "Phase 2 validation (outputs/validation.json): 3x3 px on the 1 m DTM ~ rover/step scale, r = 0.81 vs rover tilt"
+    reason: Walker-scale slope; catches small steep patches CTX misses.
+  hirise_cell:
+    value: 3
+    unit: m
+    source: team assumption
+    reason: 1 m slope classes are merged into 3 m cells, keeping the WORST class in each cell (conservative).
+
+# ---------------------------------------------------------------- default route (Phase 3)
+route:
+  chosen_option:
+    value: safest
+    unit: name
+    source: team assumption
+    reason: "Route used for stops / EVA plan: safest refined route stays <= 15 deg on the 1 m DTM (Phase 3)."
+    status: proposed
+  chosen_dem:
+    value: hirise
+    unit: name
+    source: "Phase 2-3: HiRISE 1 m agrees with rover tilt far better than CTX (r 0.81 vs 0.54)"
+    reason: Use the HiRISE-refined version of the route.
+  start_lon:
+    value: 77.4509
+    unit: deg E
+    source: "Perseverance landing site (Octavia E. Butler Landing), from rover_points_full.geojson / NASA"
+    reason: Habitat location for the demo EVA.
+  start_lat:
+    value: 18.4447
+    unit: deg N
+    source: "Perseverance landing site, from rover_points_full.geojson / NASA"
+    reason: Habitat location for the demo EVA.
+  goal_lon:
+    value: 77.3400
+    unit: deg E
+    source: "Team decision 2026-10-09: closer goal + fewer stops. Point on the previous safest route (km 7.95) where walk + 3 stops fit the budget with a 0.1 h margin"
+    reason: "Old goal (Perseverance sol-1110 stop, 77.3232 E 18.4910 N) left no time for any stop. New goal still passes all 5 map units incl. the delta (NHjf2)."
+  goal_lat:
+    value: 18.4837
+    unit: deg N
+    source: "Team decision 2026-10-09 (see goal_lon)"
+    reason: On easy terrain in the Upper etched unit (Nue), near the top of the delta.
+  goal_name:
+    value: "Upper etched unit above the Jezero delta (km 7.95 of the safest route)"
+    unit: name
+    source: "Team decision 2026-10-09"
+    reason: Label shown in the frontend.
+
+# ---------------------------------------------------------------- interactive API
+api:
+  snap_radius_m:
+    value: 300
+    unit: m
+    source: "team requirement (API spec 2026-10-13)"
+    reason: "A click on no-go / no-data ground is moved to the nearest walkable cell within this distance."
+  max_straight_km:
+    value: 20
+    unit: km
+    source: "team requirement (API spec 2026-10-13)"
+    reason: "Longer requests are refused so every route answers quickly (and 20 km is already beyond one EVA)."
+  cache_size:
+    value: 128
+    unit: count
+    source: team assumption
+    reason: "Number of recent identical requests kept in memory; a repeated request is answered instantly."
+  tile_cache_size:
+    value: 4000
+    unit: count
+    source: team assumption
+    reason: "Map tiles (overlay images and 3D heightmaps) kept in memory, separately from route answers; a 3D globe asks for many tiles."
+  hirise_max_window_mpx:
+    value: 25
+    unit: million pixels
+    source: team assumption
+    reason: "1 m refinement reads a rectangle around the routes; above this size (~1 GB working memory) it is skipped with a note. The demo route needs 18.5."
+  sun_step_min:
+    value: 2
+    unit: min
+    source: team assumption
+    reason: "Time step when the API computes the sun through a sol (the batch pipeline uses 1 min); changes the window by < 2 min."
+  explore_ring_step_h:
+    value: 1
+    unit: h
+    source: "team requirement (API spec 2026-10-13: 1 h, 2 h, 3 h ... rings)"
+    reason: "Reachability rings are drawn every this many hours of ROUND-TRIP time, plus one ring at the EVA budget."
+  explore_top_stops:
+    value: 5
+    unit: count
+    source: "team requirement (API spec 2026-10-13)"
+    reason: "Number of suggested science stops returned by /api/explore."
+  explore_cell:
+    value: 3
+    unit: pixels
+    source: team assumption
+    reason: "Rings are drawn on 60 m cells (3x3 CTX pixels, keeping the SLOWEST time of each, so rings never overstate reach)."
+  explore_simplify_m:
+    value: 30
+    unit: m
+    source: team assumption
+    reason: "Ring outlines are simplified by this much so the GeoJSON stays small for the browser."
+  explore_min_stop_km:
+    value: 0.5
+    unit: km
+    source: team assumption
+    reason: "Suggested stops must be at least this far from the start (otherwise the unit you stand on is 'suggested' at 0 km)."
+    status: proposed
+
+# ---------------------------------------------------------------- whole-Mars ("global") tier
+global_tier:
+  max_abs_latitude:
+    value: 50
+    unit: deg
+    source: "NASA 2015 Human Landing Site / Exploration Zone criteria (same as landing_site.max_abs_latitude) — TODO: add URL"
+    reason: "Routes outside +/-50 deg latitude are refused: outside NASA's human landing band, and the lon/lat DEM's pixels get very narrow towards the poles."
+  time_uses_walker_slope_limits:
+    value: true
+    unit: "1"
+    source: team assumption
+    reason: "At 200 m the walker slope limits (5/15/20 deg) are reused ONLY to estimate walking time and to block ground that is steep even at 200 m. 200 m slopes hide everything a walker feels, so no easy/medium/hard labels and no SAFEST option are given: results are 'estimate only'. Needs a team decision."
+    status: proposed
+  overlay_max_px:
+    value: 1024
+    unit: pixels
+    source: team assumption
+    reason: "Largest map-overlay image the API will render for one view."
+  overlay_slope_max_res_m:
+    value: 500
+    unit: m
+    source: team assumption
+    reason: "When one overlay pixel covers more than this, slope is meaningless, so the overlay shows shaded elevation instead."
+
+# ---------------------------------------------------------------- route alternatives
+alternatives:
+  count:
+    value: 3
+    unit: count
+    source: team assumption
+    reason: "How many different routes are offered for one start/goal (Route A = the quickest). Requests may ask for 1-5."
+    status: proposed
+  penalty:
+    value: 3
+    unit: "1"
+    source: team assumption
+    reason: "To find the next route, ground near earlier routes counts this many times more expensive (only for FINDING it; shown times are real)."
+    status: proposed
+  buffer_m:
+    value: 100
+    unit: m
+    source: team assumption
+    reason: "'Near an earlier route' means within this distance of it."
+    status: proposed
+  max_overlap:
+    value: 0.6
+    unit: "1"
+    source: team assumption
+    reason: "A new route is only offered if at most this share of it runs near an earlier route (otherwise it is not a real alternative)."
+    status: proposed

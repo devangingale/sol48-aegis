@@ -1,0 +1,27 @@
+# --- Python / tools ---
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# --- Raw data (read-only, too big for GitHub; see README "Data sources" for downloads) ---
+*.tif
+*.tif.part
+*.JP2
+*.jp2
+*.nc
+*.aux.xml
+*.ovr
+MSR_TRN_HiRISE_soc_003_USGS_release_aug2024_mosaics/
+griddedcdod_v2/
+krigedcdod_v2/
+sim3464_database/
+SWIMProducts/
+rover_path_full.geojson
+rover_points_full.geojson
+
+# --- Generated (rebuild with: .venv\Scripts\python run_all.py) ---
+outputs/
+
+# --- Claude Code personal settings ---
+.claude/settings.local.json

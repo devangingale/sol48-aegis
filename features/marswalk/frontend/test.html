@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marswalk API test page</title>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<style>
+  :root { --bg:#f6f4f1; --panel:#ffffff; --ink:#222; --muted:#666; --line:#ddd; --warn:#a14b00; --bad:#b00020; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#16161a; --panel:#202026; --ink:#eee; --muted:#aaa; --line:#3a3a44; --warn:#f0a050; --bad:#ff6b81; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--ink); display:flex; height:100vh; }
+  #map { flex:1; background:#2b2b2b; }
+  #side { width:380px; max-width:45vw; overflow:auto; background:var(--panel); border-left:1px solid var(--line); padding:12px 14px; }
+  h1 { font-size:17px; margin:0 0 4px; } h2 { font-size:14px; margin:14px 0 6px; }
+  .muted { color:var(--muted); font-size:12px; }
+  fieldset { border:1px solid var(--line); border-radius:6px; margin:8px 0; padding:6px 8px; }
+  label { margin-right:10px; white-space:nowrap; } input[type=number] { width:70px; }
+  button { margin:2px 4px 2px 0; padding:4px 10px; cursor:pointer; }
+  table { border-collapse:collapse; width:100%; font-size:12px; } td, th { border-bottom:1px solid var(--line); padding:3px 4px; text-align:left; }
+  .warn { color:var(--warn); } .bad { color:var(--bad); } .ok { color:#2e8b57; }
+  #status { padding:6px 8px; border-radius:6px; background:var(--bg); font-size:12px; margin:6px 0; }
+  tr.pick { cursor:pointer; } tr.pick:hover, tr.pick.sel { background:var(--bg); }
+  .swatch { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:middle; }
+  .badge { display:inline-block; font-size:10px; padding:0 5px; border-radius:8px; border:1px solid var(--line); color:var(--muted); }
+  @media (max-width: 720px) { body { flex-direction:column; } #side { width:100%; max-width:none; height:45vh; border-left:none; border-top:1px solid var(--line); } #map { height:55vh; } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="side">
+  <h1>Marswalk API test page</h1>
+  <div class="muted">Proves the API works. The real UI is built separately. <a href="cesium.html">Open the 3D view</a></div>
+  <div id="status">Connecting…</div>
+  <div id="tier" class="muted"></div>
+
+  <div id="live">
+    <fieldset><legend>Click mode</legend>
+      <label><input type="radio" name="mode" value="route" checked> Route (click start, then goal)</label><br>
+      <label><input type="radio" name="mode" value="explore"> Explore (click start)</label>
+      <label><input type="radio" name="mode" value="point"> Point info</label>
+    </fieldset>
+    <fieldset><legend>Options</legend>
+      <label>EVA limit h <input id="eva" type="number" value="8" min="0.5" max="24" step="0.5"></label>
+      <label><input id="refine" type="checkbox"> refine on HiRISE 1 m</label><br>
+      <label>Mars Year <input id="my" type="number" value="39" min="1" max="100"></label>
+      <label>Ls° <input id="ls" type="number" value="90" min="0" max="359"></label>
+    </fieldset>
+    <button id="demoRoute">Demo route</button><button id="clear">Clear</button>
+  </div>
+  <div id="presets" hidden><h2>Saved demo responses (offline)</h2><div id="presetButtons"></div></div>
+
+  <div id="out"></div>
+</div>
+
+<script src="vendor/leaflet.js"></script>
+<script>
+"use strict";
+// ---------------------------------------------------------------- setup
+const DEMO = window.DEMO || null;                      // set by demo/offline_demo.html
+const API = DEMO ? null : (location.port === "8000" ? "" : "http://localhost:8000");
+const COLORS = { fastest: "#1f4e9c", safest: "#008f8f", science: "#8e24aa" };
+const map = L.map("map", { crs: L.CRS.EPSG4326, minZoom: 1, maxZoom: 17, zoomSnap: 0.5, worldCopyJump: false }).setView([18.45, 77.40], 11);
+let layers = L.layerGroup().addTo(map), clicks = [];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const mode = () => document.querySelector("input[name=mode]:checked").value;
+const ll = (p) => [p[1], p[0]];                          // [lon, lat] -> Leaflet [lat, lon]
+function status(html, cls = "") { $("status").innerHTML = `<span class="${cls}">${html}</span>`; }
+
+async function api(path, body) {
+  const r = await fetch(API + path, body ? { method: "POST", headers: { "Content-Type": "application/json" },
+                                             body: JSON.stringify(body) } : {});
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+}
+
+function addOverlay(meta, png, opacity) {
+  const [w, s, e, n] = meta.bounds_lonlat;
+  L.imageOverlay(png, [[s, w], [n, e]], { opacity, interactive: false }).addTo(map);
+}
+
+// Per-view overlay: ask the API for an image of exactly what the map shows (Jezero classes, or 200 m
+// slope / elevation elsewhere). Re-requested whenever the view changes.
+let viewOverlay = null, overlaySeq = 0;
+async function refreshOverlay() {
+  const b = map.getBounds(), seq = ++overlaySeq;
+  const south = Math.max(-88, b.getSouth()), north = Math.min(88, b.getNorth());
+  let west = b.getWest(), east = b.getEast();
+  if (north <= south) return;
+  if (east - west >= 360) { west = -180; east = 180; }
+  try {
+    const r = await fetch(`${API}/api/overlay.png?west=${west}&south=${south}&east=${east}&north=${north}&width=${Math.min(1024, map.getSize().x)}`);
+    if (!r.ok || seq !== overlaySeq) return;
+    const url = URL.createObjectURL(await r.blob());
+    const next = L.imageOverlay(url, [[south, west], [north, east]], { opacity: 0.6, interactive: false }).addTo(map);
+    if (viewOverlay) map.removeLayer(viewOverlay);
+    viewOverlay = next;
+    const names = { walking_classes: "walking classes (20 m, Jezero)", slope_deg: "slope from 200 m data — not walker slope", elevation: "shaded elevation" };
+    $("tier").textContent = `Map layer: ${names[r.headers.get("X-Layer")] || ""} · ~${r.headers.get("X-Resolution-M")} m per pixel`;
+  } catch (e) { /* overlay is optional */ }
+}
+
+function tierBadge(t) {
+  if (!t) return "";
+  const cls = t.confidence === "validated" ? "ok" : "warn";
+  return `<div class="${cls}"><b>${esc(t.label)}</b> — ${esc(t.dem)}, ${t.resolution_m} m. ${esc(t.caveat)}</div>`;
+}
+const DEM_NAMES = { ctx_20m: "CTX 20 m", hirise_1m_corridor: "HiRISE 1 m", global_200m: "global 200 m" };
+
+// ---------------------------------------------------------------- drawing
+// ---------------------------------------------------------------- route chooser
+const CHOICE_COLORS = ["#1f4e9c", "#e07b00", "#7b3fa8", "#008f8f", "#2e7d32", "#c2185b"];
+const OPTION_LABELS = { fastest: "Fastest", safest: "Safest", science: "Science" };
+let choices = [];
+
+function routeChoices(d) {
+  // Route A, B, C ... (different paths) + the named options (safest etc.). Skip a named option that is just
+  // a copy of Route A (same map, same distance) so the list has no duplicates.
+  const out = [];
+  const alts = d.alternatives || {};
+  for (const [k, o] of Object.entries(alts)) out.push({ key: `alt_${k}`, label: o.label || `Route ${k}`, letter: k, o });
+  const a = alts.A;
+  for (const [opt, o] of Object.entries(d.options || {})) {
+    if (!o.found) { out.push({ key: opt, label: OPTION_LABELS[opt] || opt, o, failed: true }); continue; }
+    if (a && o.dem === a.dem && o.stats.distance_km === a.stats.distance_km) continue;
+    out.push({ key: opt, label: `${OPTION_LABELS[opt] || opt}${o.dem === "hirise_1m_corridor" ? " · 1 m refined" : ""}`, o });
+  }
+  return out;
+}
+
+function drawRoute(d) {
+  layers.clearLayers();
+  L.marker(ll([d.start.lon, d.start.lat]), { title: "start" }).addTo(layers).bindPopup("Start / base");
+  L.marker(ll([d.goal.lon, d.goal.lat]), { title: "goal" }).addTo(layers).bindPopup("Goal");
+  choices = routeChoices(d);
+  const best = d.alternatives_summary || {};
+  const badges = (c) => !c.letter ? "" : [["quickest", "quickest"], ["least_climb", "least climb"], ["gentlest", "gentlest"],
+                                           ["best_radio_contact", "best radio"]]
+    .filter(([k]) => best[k] === c.letter).map(([, t]) => `<span class="badge">${t}</span>`).join(" ");
+
+  choices.forEach((c, i) => {
+    if (c.failed) return;
+    c.color = CHOICE_COLORS[i % CHOICE_COLORS.length];
+    const coords = c.o.route.geometry.coordinates, st = c.o.stats;
+    c.line = L.polyline(coords.map(ll), { color: c.color, weight: 3, opacity: 0.5 }).addTo(layers)
+      .bindTooltip(`${c.label}: ${st.distance_km} km, ${st.time_round_trip_h} h round trip`, { sticky: true })
+      .on("click", () => selectChoice(i));
+    // extras shown only while this route is selected
+    c.extras = L.layerGroup();
+    const los = c.o.line_of_sight;
+    if (los) {
+      let seg = [];
+      const flush = () => { if (seg.length > 1) L.polyline(seg, { color: "#d32f2f", weight: 3, dashArray: "4 4" }).addTo(c.extras); seg = []; };
+      los.per_point_los.forEach((v, j) => { if (!v) seg.push(ll(coords[j])); else flush(); });
+      flush();
+    }
+    if (!c.o.walk_back_limit.is_goal)
+      L.circleMarker(ll(c.o.walk_back_limit.lonlat), { radius: 7, color: "#b00020" }).addTo(c.extras)
+        .bindPopup(`${esc(c.label)}: turn around here at the latest (km ${c.o.walk_back_limit.km})`);
+    for (const f of (c.o.science ? c.o.science.candidates.features : [])) {
+      const p = f.properties;
+      L.circleMarker(ll(f.geometry.coordinates), { radius: 5, color: "#000", weight: 1, fillColor: p.selected ? "gold" : "#fff", fillOpacity: 1 })
+        .addTo(c.extras).bindPopup(`<b>${esc(p.unit_symbol)}</b> ${esc(p.unit_name)}<br>km ${p.along_route_km}, priority ${p.priority ?? "not set"}<br>${esc(p.reason)}`);
+    }
+  });
+
+  const out = [`<h2>Choose a route — ${d.straight_line_km} km straight line, budget ${d.budget_h} h</h2>`, tierBadge(d.data_tier),
+    `<div class="muted">Click a row (or a line on the map). The selected route is drawn thick; red dashes = no direct radio contact with the base.</div>`,
+    `<table class="choose"><tr><th></th><th>route</th><th>km</th><th>round trip h</th><th>climb m</th><th>max°</th><th>radio %</th><th>fits</th></tr>`];
+  choices.forEach((c, i) => {
+    if (c.failed) { out.push(`<tr><td></td><td>${esc(c.label)}</td><td colspan="6" class="bad">${esc(c.o.explanation)}</td></tr>`); return; }
+    const st = c.o.stats, los = c.o.line_of_sight;
+    out.push(`<tr class="pick" data-i="${i}"><td><input type="radio" name="pick" data-i="${i}"></td>` +
+      `<td><span class="swatch" style="background:${c.color}"></span><b>${esc(c.label)}</b> ${badges(c)}<div class="muted">${DEM_NAMES[c.o.dem] || esc(c.o.dem)}</div></td>` +
+      `<td>${st.distance_km}</td><td>${st.time_round_trip_h}</td><td>${st.elev_gain_m}</td><td>${st.max_slope_deg}</td>` +
+      `<td>${los ? los.los_percent_of_route_distance : "–"}</td><td class="${st.fits_eva ? "ok" : "bad"}">${st.fits_eva ? "yes" : "no"}</td></tr>`);
+  });
+  out.push(`</table><div id="detail"></div>`);
+  const c = d.conditions;
+  if (c) {
+    out.push(`<h2>Conditions — MY${c.season.mars_year}, Ls ${c.season.ls}°</h2>`);
+    if (c.dust) out.push(`<div>Dust (13-year history): <b>${c.dust.status_13_years}</b>; normal year ${c.dust.normal_year_MY35 ? c.dust.normal_year_MY35.status : "–"}, storm year ${c.dust.storm_year_MY34 ? c.dust.storm_year_MY34.status : "–"}</div>`);
+    if (c.sun) out.push(`<div>Sun ${c.sun.utc_when_ls_reached.slice(0, 10)}: daylight ${c.sun.daylight_earth_h} h; EVA window ${c.sun.window_start_lmst}–${c.sun.window_end_lmst} LMST (${c.sun.window_earth_h} h)</div>`);
+  }
+  listMessages(out, d);
+  $("out").innerHTML = out.join("");
+  document.querySelectorAll("tr.pick").forEach((tr) => tr.addEventListener("click", () => selectChoice(+tr.dataset.i)));
+  map.fitBounds(layers.getLayers().filter((l) => l.getBounds).reduce((b, l) => b.extend(l.getBounds()), L.latLngBounds([])), { padding: [30, 30] });
+  const first = choices.findIndex((x) => !x.failed);
+  if (first >= 0) selectChoice(first);
+}
+
+function selectChoice(i) {
+  choices.forEach((c, j) => {
+    if (c.failed) return;
+    const on = i === j;
+    c.line.setStyle({ weight: on ? 6 : 3, opacity: on ? 1 : 0.45 });
+    if (on) { c.line.bringToFront(); c.extras.addTo(layers); } else layers.removeLayer(c.extras);
+  });
+  document.querySelectorAll("input[name=pick]").forEach((r) => { r.checked = +r.dataset.i === i; });
+  document.querySelectorAll("tr.pick").forEach((tr) => tr.classList.toggle("sel", +tr.dataset.i === i));
+  const c = choices[i], st = c.o.stats, los = c.o.line_of_sight;
+  const shares = st.slope_percent_by_distance ? Object.entries(st.slope_percent_by_distance).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}%`).join(", ") : "";
+  $("detail").innerHTML = `<h2>${esc(c.label)}</h2>` +
+    `<div>${st.distance_km} km · climb +${st.elev_gain_m} m / −${st.elev_loss_m} m · steepest ${st.max_slope_deg}°</div>` +
+    `<div>Out ${st.time_out_h} h, back ${st.time_back_h} h = <b>${st.time_round_trip_h} h</b> (budget ${st.budget_h} h, spare ${st.slack_h} h)</div>` +
+    (shares ? `<div class="muted">Slope: ${shares}</div>` : "") +
+    (los ? `<div>Radio contact with base: ${los.los_percent_of_route_distance}% of the way, longest gap ${los.longest_blind_m} m</div>` : "") +
+    (c.o.walk_back_limit.is_goal ? "" : `<div class="bad">Turn around at km ${c.o.walk_back_limit.km} at the latest</div>`) +
+    (c.o.fits_daylight === false ? `<div class="warn">Longer than the daylight EVA window</div>` : "");
+}
+
+function drawExplore(d) {
+  layers.clearLayers();
+  L.marker(ll([d.start.lon, d.start.lat])).addTo(layers).bindPopup("Start");
+  const n = d.rings.features.length;
+  d.rings.features.slice().reverse().forEach((f, i) => {
+    const k = n - 1 - i, t = n > 1 ? k / (n - 1) : 1;
+    L.geoJSON(f, { coordsToLatLng: (c) => L.latLng(c[1], c[0]),
+                   style: { color: `hsl(210,70%,${30 + 40 * (1 - t)}%)`, weight: f.properties.is_budget ? 3 : 1.5, fillOpacity: 0.06 } })
+      .addTo(layers).bindPopup(`round trip ≤ ${f.properties.max_round_trip_h} h (${f.properties.area_km2} km²)`);
+  });
+  const out = [`<h2>Explore — budget ${d.budget_h} h</h2>`, tierBadge(d.data_tier), `<div>Reachable ${d.reachable_area_km2} km², farthest ${d.farthest_reach_km} km (${d.compute_seconds} s)</div>`,
+               `<table><tr><th>#</th><th>unit</th><th>priority</th><th>round trip h</th><th>km</th></tr>`];
+  for (const s of d.suggested_stops) {
+    L.circleMarker([s.lat, s.lon], { radius: 6, color: "#000", weight: 1, fillColor: "gold", fillOpacity: 1 }).addTo(layers)
+      .bindPopup(`<b>${s.rank}. ${esc(s.unit_symbol)}</b> ${esc(s.unit_name)}<br>out ${s.time_out_h} h, back ${s.time_back_h} h`);
+    out.push(`<tr><td>${s.rank}</td><td>${esc(s.unit_symbol)} ${esc(s.unit_name)}</td><td>${s.priority ?? "–"}</td><td>${s.round_trip_h}</td><td>${s.straight_km}</td></tr>`);
+  }
+  out.push("</table>");
+  listMessages(out, d);
+  $("out").innerHTML = out.join("");
+}
+
+function listMessages(out, d) {
+  for (const w of d.warnings || []) out.push(`<div class="warn">⚠ ${esc(w)}</div>`);
+  for (const m of d.notes || []) out.push(`<div class="muted">${esc(m)}</div>`);
+  if (d.compute_seconds !== undefined) out.push(`<div class="muted">computed in ${d.compute_seconds} s${d.cached ? " (cached)" : ""}</div>`);
+}
+
+// ---------------------------------------------------------------- live mode
+async function onClick(e) {
+  const p = { lon: +e.latlng.lng.toFixed(6), lat: +e.latlng.lat.toFixed(6) };
+  try {
+    if (mode() === "point") {
+      const d = await api(`/api/point?lon=${p.lon}&lat=${p.lat}`);
+      L.popup().setLatLng(e.latlng).setContent(
+        `<b>${esc(d.data_tier ? d.data_tier.label : "")}</b><br>elev ${d.elevation_m} m, slope ${d.slope_deg}° (${esc(d.terrain_class_name)})<br>` +
+        `unit: ${d.geologic_unit ? esc(d.geologic_unit.symbol + " " + d.geologic_unit.name) : "–"}<br>HiRISE 1 m: ${d.inside_hirise ? "yes" : "no"}` +
+        (d.nearest_walkable ? `<br>${esc(d.nearest_walkable.message || "")}` : "")).openOn(map);
+    } else if (mode() === "explore") {
+      status("Exploring…");
+      drawExplore(await api("/api/explore", { start: p, eva_limit_h: +$("eva").value }));
+      status("Explore done.", "ok");
+    } else {
+      clicks.push(p);
+      if (clicks.length === 1) { layers.clearLayers(); L.marker(ll([p.lon, p.lat])).addTo(layers); status("Start set — click the goal."); return; }
+      const [start, goal] = clicks; clicks = [];
+      await runRoute(start, goal);
+    }
+  } catch (err) { status(esc(err.message), "bad"); clicks = []; }
+}
+
+async function runRoute(start, goal) {
+  status($("refine").checked ? "Planning + refining on HiRISE (a few seconds)…" : "Planning…");
+  const d = await api("/api/route", { start, goal, eva_limit_h: +$("eva").value, refine_hirise: $("refine").checked,
+                                     season: { mars_year: +$("my").value, ls: +$("ls").value } });
+  drawRoute(d);
+  status(`Route done in ${d.compute_seconds} s.`, "ok");
+}
+
+async function startLive() {
+  try {
+    const info = await api("/api/info");
+    status(`Connected — tiers: ${info.tiers.map((t) => t.label).join(" + ")}`, "ok");
+    map.on("moveend", refreshOverlay);
+    refreshOverlay();
+    const g = info.tiers.find((t) => t.id === "global_estimate");
+    if (!g) $("tier").textContent = "Whole-Mars DEM not installed: only Jezero is clickable.";
+    const hb = info.hirise.coverage;
+    if (hb) L.polygon(hb.coordinates[0].map(ll), { color: "#fff", weight: 1, dashArray: "6 4", fill: false, interactive: false }).addTo(map);
+    map.on("click", onClick);
+    $("demoRoute").onclick = () => runRoute(info.defaults.start, info.defaults.goal).catch((e) => status(esc(e.message), "bad"));
+    $("clear").onclick = () => { layers.clearLayers(); clicks = []; $("out").innerHTML = ""; };
+  } catch (err) {
+    status("Server not reachable. Start it with <code>.venv\\Scripts\\python run_server.py</code>, " +
+           "or open <code>demo/offline_demo.html</code> for saved responses.", "bad");
+  }
+}
+
+// ---------------------------------------------------------------- offline demo mode
+function startDemo() {
+  $("live").hidden = true; $("presets").hidden = false;
+  status("Offline demo: saved API responses (no server needed).", "warn");
+  addOverlay(DEMO.layer, DEMO.layer_png, 0.55);
+  for (const p of DEMO.presets) {
+    const b = document.createElement("button");
+    b.textContent = p.title;
+    b.onclick = () => (p.kind === "explore" ? drawExplore : drawRoute)(p.response);
+    $("presetButtons").appendChild(b);
+  }
+  (DEMO.presets[0].kind === "explore" ? drawExplore : drawRoute)(DEMO.presets[0].response);
+}
+
+DEMO ? startDemo() : startLive();
+</script>
+</body>
+</html>
