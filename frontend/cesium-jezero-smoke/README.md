@@ -13,6 +13,7 @@ sh frontend/cesium-jezero-smoke/fetch-ctx.sh
 sh frontend/cesium-jezero-smoke/fetch-mola-global.sh   # global relief, ~1.5 min
 sh frontend/cesium-jezero-smoke/colourise-ctx.sh       # colourised CTX, ~30 s, after fetch-ctx.sh
 sh frontend/cesium-jezero-smoke/fetch-names.sh         # IAU place names, a few seconds
+sh frontend/cesium-jezero-smoke/fetch-ctx-dtm.sh       # Jezero 20 m CTX relief, 9.7 MB
 ```
 
 Then serve the **repo root** (the page reads `../../poc-qgis/`) and open the page in a visible tab:
@@ -147,6 +148,14 @@ Below 760 px wide, the panel stacks above the map.
   and detail from CTX, scaled to Viking's mean brightness there so the patch matches the globe; edges
   fading to transparent over ~2.4 km. A `DERIVED` sub-layer, "Colourise with Viking", on by default;
   switching it off shows the original greyscale. The colour is not observed at 6 m.
+- **Jezero 20 m relief:** Mars 2020 Terrain Relative Navigation CTX DTM (USGS Astrogeology, from NASA
+  MRO CTX stereo), 20 m/px, 1596 × 1512 px, same footprint and CRS as the CTX image, heights tied to
+  MOLA. `fetch-ctx-dtm.sh` → `data/jezero_ctx_dtm_20m.tif` (5 MB, gitignored). Checked against the
+  MOLA crop over 4,420 overlapping MOLA pixels: mean difference −2.9 m, std 26 m (the DTM's extra
+  detail), so it blends in without a step. It's the finest terrain source: inside its footprint it
+  replaces MOLA, blending over its outer ~1.2 km. The inspector reports it, with slope over a 40 m
+  baseline (e.g. 7.5° at the delta front, where MOLA shows ~1°). Sub-layer "CTX 20 m relief (Jezero)".
+- **Downloads:** only files for our sites are downloaded (disk space); global layers are streamed.
 - **Jezero imagery:** Mars 2020 Terrain Relative Navigation CTX orthomosaic (Fergason et al., USGS
   Astrogeology, from NASA MRO CTX images), 6 m/px, 5322 × 5040 px, 77.16–77.70° E, 18.21–18.72° N,
   ≈30 × 30 km. If `data/` is missing, the page runs without it.
@@ -172,7 +181,6 @@ Below 760 px wide, the panel stacks above the map.
   0.06° inside the crop, so a thin strip of CTX lies on feathered terrain.
 - MOLA heights are relative to the areoid but drawn on the ellipsoid, so the 3D surface height is
   approximate. Readouts show the DEM value itself.
-- The CTX texture (6 m) sits on 463 m MOLA terrain, so the relief under it is much coarser than the
-  image. The matching 20 m CTX DTM is in the same USGS bucket.
+- Under the CTX image the relief is now 20 m (CTX DTM); elsewhere in the crop it's 463 m MOLA.
 - The CTX texture is one 2.5 MB WebP. A real build should tile it.
 - CesiumJS and geotiff.js load from jsDelivr. Bundle them via npm before demo day.

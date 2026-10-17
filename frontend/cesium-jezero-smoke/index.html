@@ -237,6 +237,9 @@
     <label class="layer"><input type="checkbox" id="l-terrain" checked>
       <span class="name">MOLA terrain<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="terrain-meta">3D relief. Jezero: 463 m/px crop, its outer ~5 km feathered into the global MOLA grid.</span></label>
+    <label class="layer sub" id="row-dtm"><input type="checkbox" id="l-dtm" checked>
+      <span class="name">CTX 20 m relief (Jezero)<span class="badge b-src">SOURCE</span></span>
+      <span class="meta" id="dtm-meta">Mars 2020 CTX elevation model (USGS, from NASA MRO CTX stereo) under the CTX image: 23× finer than MOLA.</span></label>
     <label class="layer sub"><input type="checkbox" id="l-detail" checked>
       <span class="name">Sharper terrain where you fly<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="detail-meta">When the camera stops within ~1,500 km of the surface, loads full 463 m MOLA relief for 3° × 3° around the view centre from USGS.</span></label>
@@ -432,6 +435,33 @@ let globalDem = null;
 try { globalDem = await readTif(GLOBAL_URL); } catch (e) { console.warn('[smoke] global MOLA grid not loaded:', e.message); }
 const globalKm = globalDem ? 2 * Math.PI * R_MARS / globalDem.w / 1000 : 0;
 
+// 20 m CTX elevation model under the Jezero CTX image (fetch-ctx-dtm.sh): Mars 2020 TRN product from
+// MRO CTX stereo, tied to MOLA (mean difference from the MOLA crop −2.9 m over 4,420 MOLA pixels).
+// Optional. Its outer DTM_FEATHER degrees blend into the MOLA surface below.
+const DTM_URL = 'data/jezero_ctx_dtm_20m.tif', DTM_FEATHER = 0.02;   // ≈ 1.2 km
+let dtm = null, dtmOn = true;
+try {
+  const res = await fetch(DTM_URL);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const img = await (await fromArrayBuffer(await res.arrayBuffer())).getImage();
+  const [band] = await img.readRasters();
+  const [x0, y0, x1, y1] = img.getBoundingBox();
+  dtm = { data: band, w: img.getWidth(), h: img.getHeight(), box: { w: m2deg(x0), e: m2deg(x1), s: m2deg(y0), n: m2deg(y1) } };
+} catch (e) { console.warn('[smoke] CTX DTM not loaded:', e.message); }
+function sampleDtm(lon, lat) {
+  const { data, w, h, box } = dtm;
+  const fx = Math.min(Math.max((lon - box.w) / (box.e - box.w) * w - 0.5, 0), w - 1);
+  const fy = Math.min(Math.max((box.n - lat) / (box.n - box.s) * h - 0.5, 0), h - 1);
+  const x0 = Math.min(Math.floor(fx), w - 2), y0 = Math.min(Math.floor(fy), h - 2), tx = fx - x0, ty = fy - y0, i = y0 * w + x0;
+  const a = data[i], b = data[i + 1], c = data[i + w], d = data[i + w + 1];
+  if (a < -1e30 || b < -1e30 || c < -1e30 || d < -1e30) return NaN;          // nodata
+  return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+}
+function dtmWeight(lon, lat) {
+  const b = dtm.box, d = Math.min(lon - b.w, b.e - lon, lat - b.s, b.n - lat);
+  return d <= 0 ? 0 : d >= DTM_FEATHER ? 1 : d / DTM_FEATHER;
+}
+
 // Bilinear at pixel centres; wraps in longitude, clamps at the poles
 function sampleGlobal(lon, lat) {
   const { data, w, h } = globalDem;
@@ -547,10 +577,16 @@ function featherWeight(lon, lat) {
 }
 function height(lon, lat) {
   const t = featherWeight(lon, lat);
-  if (t === 0) return baseHeight(lon, lat);
-  if (t === 1) return sampleDem(lon, lat);
-  const base = baseHeight(lon, lat);
-  return base + (sampleDem(lon, lat) - base) * t;
+  let z;
+  if (t === 0) z = baseHeight(lon, lat);
+  else if (t === 1) z = sampleDem(lon, lat);
+  else { const base = baseHeight(lon, lat); z = base + (sampleDem(lon, lat) - base) * t; }
+  // Finest of all: the 20 m CTX DTM, blended in over its outer ~1.2 km
+  if (dtm && dtmOn) {
+    const u = dtmWeight(lon, lat);
+    if (u > 0) { const d = sampleDtm(lon, lat); if (d === d) z += (d - z) * u; }
+  }
+  return z;
 }
 
 const ell = C.Ellipsoid.MARS;
@@ -875,6 +911,11 @@ function refreshTerrain(force) {
   }
   placeNames();
 }
+$('l-dtm').onchange = () => { dtmOn = $('l-dtm').checked; refreshTerrain(true); };
+if (!dtm) {
+  $('l-dtm').checked = false; $('l-dtm').disabled = true; $('row-dtm').classList.add('disabled');
+  $('dtm-meta').textContent = 'Not found. Run fetch-ctx-dtm.sh to download it (9.7 MB, this site only).';
+}
 $('l-detail').onchange = () => { detailOn = $('l-detail').checked; if (cells.size) refreshTerrain(true); };
 bind('l-viking', on => { vikingLayer.show = on; });
 bind('l-themis', on => { themisLayer.show = on; });
@@ -936,7 +977,9 @@ $('site-dl').innerHTML = `
   <dt>Resolution</dt><dd>6 m/px<small>${CTX_PX.w} × ${CTX_PX.h} px</small></dd>
   <dt>Coverage</dt><dd>${CTX.w.toFixed(2)}–${CTX.e.toFixed(2)}° E<br>${CTX.s.toFixed(2)}–${CTX.n.toFixed(2)}° N
     <small>≈${ctxEW.toFixed(0)} × ${ctxNS.toFixed(0)} km${ctxLayer ? '' : ' · not loaded'}</small></dd>
-  <dt>Marker in CTX</dt><dd>${inBox(CTX, SITE.lon, SITE.lat) ? 'Yes' : 'No'}</dd>`;
+  <dt>Marker in CTX</dt><dd>${inBox(CTX, SITE.lon, SITE.lat) ? 'Yes' : 'No'}</dd>
+  <dt>Relief here</dt><dd>${dtm ? 'CTX DTM 20 m' : 'MOLA 463 m'}<small>${dtm
+    ? 'Mars 2020 CTX elevation model, same footprint as the image' : 'Run fetch-ctx-dtm.sh for 20 m relief'}</small></dd>`;
 
 // ---------- Place names ----------
 // IAU/USGS Gazetteer (fetch-names.sh). Each name shows once the camera is within ~12x its feature's
@@ -1040,8 +1083,11 @@ function inspect(lon, lat) {
   const inDem = inBox(BOX, lon, lat), inCtx = inBox(CTX, lon, lat);
   const feathered = inDem && featherWeight(lon, lat) < 1;
   const cell = !inDem && detailOn && cellAt(lon, lat);
+  const dz = dtm && dtmOn && inBox(dtm.box, lon, lat) ? sampleDtm(lon, lat) : NaN, inDtm = dz === dz;
   const toward = globalDem ? 'the global MOLA grid' : 'the placeholder';
-  const elev = cell
+  const elev = inDtm
+    ? `${fmtM(dz)}<small>CTX DTM, bilinear between 20 m posts (Mars 2020 product from MRO CTX stereo). Tied to MOLA.</small>`
+    : cell
     ? `${fmtM(sampleCell(cell, lon, lat))}<small>MOLA 463 m, loaded on demand from the USGS global DEM. Relative to the MOLA areoid.</small>`
     : inDem
     ? `${fmtM(sampleDem(lon, lat))}<small>MOLA crop, bilinear between 463 m posts. Relative to the MOLA areoid.${
@@ -1049,26 +1095,27 @@ function inspect(lon, lat) {
     : globalDem
       ? `${fmtM(sampleGlobal(lon, lat))}<small>Global MOLA grid, bilinear between ~${globalKm.toFixed(1)} km posts. Coarse: local relief is smoothed out. Relative to the MOLA areoid.</small>`
       : `—<small>No DEM data here. The surface shown is a flat placeholder.</small>`;
-  const sources = [inDem && 'MOLA 463 m (Jezero crop)', cell && 'MOLA 463 m (loaded on demand)',
+  const sources = [inDtm && 'CTX DTM 20 m', inDem && 'MOLA 463 m (Jezero crop)', cell && 'MOLA 463 m (loaded on demand)',
                    !inDem && !cell && globalDem && `MOLA ~${globalKm.toFixed(1)} km`,
                    inCtx && ctxLayer && 'CTX 6 m', 'Viking colour (Trek)'].filter(Boolean);
   $('insp-dl').innerHTML = `
     <dt>Latitude</dt><dd>${fmtLat(lat)}</dd>
     <dt>Longitude</dt><dd>${fmtLon(lon)}</dd>
-    <dt>Elevation ${inDem || globalDem ? badge('src', 'MOLA') : ''}</dt><dd>${elev}</dd>
+    <dt>Elevation ${inDtm ? badge('src', 'CTX') : inDem || globalDem ? badge('src', 'MOLA') : ''}</dt><dd>${elev}</dd>
     <dt>From marker</dt><dd>${fmtDist(surfaceDist(SITE.lon, SITE.lat, lon, lat))}<small>Surface distance on the Mars ellipsoid</small></dd>
-    ${terrainStats(lon, lat, inDem, cell)}
+    ${terrainStats(lon, lat, inDem, cell, inDtm)}
     ${nearestNames(lon, lat)}
     <dt>Data here</dt><dd>${sources.join(' · ')}</dd>`;
   $('insp').hidden = false;
 }
 
 // Slope and local relief from the finest elevation source at the point (no feathering: real values)
-function terrainStats(lon, lat, inDem, cell) {
-  const src = inDem ? (x, y) => sampleDem(x, y) : cell ? (x, y) => sampleCell(cell, x, y)
+function terrainStats(lon, lat, inDem, cell, inDtm) {
+  const src = inDtm ? (x, y) => { const v = sampleDtm(x, y); return v === v ? v : sampleDem(x, y); }
+            : inDem ? (x, y) => sampleDem(x, y) : cell ? (x, y) => sampleCell(cell, x, y)
             : globalDem ? (x, y) => sampleGlobal(x, y) : null;
   if (!src) return '';
-  const res = inDem || cell ? 463 : globalKm * 1000;
+  const res = inDtm ? 20 : inDem || cell ? 463 : globalKm * 1000;
   const dLat = res / R_MARS * 180 / Math.PI, dLon = dLat / Math.max(Math.cos(lat * Math.PI / 180), 0.05);
   const gx = (src(lon + dLon, lat) - src(lon - dLon, lat)) / (2 * res);
   const gy = (src(lon, lat + dLat) - src(lon, lat - dLat)) / (2 * res);
@@ -1328,6 +1375,15 @@ function drawGrid() {
   let W = -180, E = 180, S = -90, N = 90;
   if (r && r.east > r.west) { W = C.Math.toDegrees(r.west); E = C.Math.toDegrees(r.east); }
   if (r) { S = C.Math.toDegrees(r.south); N = C.Math.toDegrees(r.north); }
+  // In low, tilted views the view rectangle reaches the horizon (tens of degrees), so also clip to a
+  // window around the view centre sized by altitude (±3 altitudes, at ~59 km per degree)
+  if (centre) {
+    const half = Math.min(90, Math.max(0.05, alt / 1000 / 59.3 * 3));
+    const halfLon = Math.min(180, half / Math.max(Math.cos(centre.lat * Math.PI / 180), 0.1));
+    W = Math.max(W, centre.lon - halfLon); E = Math.min(E, centre.lon + halfLon);
+    S = Math.max(S, centre.lat - half); N = Math.min(N, centre.lat + half);
+    if (E <= W) { W = centre.lon - halfLon; E = centre.lon + halfLon; }
+  }
   // Spacing from the altitude, then coarsened until at most ~24 lines cross the view each way
   let k = alt > 6e6 ? 0 : alt > 2.5e6 ? 1 : alt > 1.2e6 ? 2 : alt > 5e5 ? 3 : alt > 2e5 ? 4 : alt > 8e4 ? 5 : alt > 3.5e4 ? 6 : 7;
   while (k > 0 && Math.max((E - W) / GRID_STEPS[k], (N - S) / GRID_STEPS[k]) > 24) k--;
