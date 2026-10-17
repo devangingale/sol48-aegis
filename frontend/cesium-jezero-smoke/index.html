@@ -253,7 +253,7 @@
       <span class="meta">Optional, off by default. Mars Odyssey daytime infrared mosaic, down to ~80 m/px, blended at 70% over Viking when zoomed in. Brightness is surface temperature, not visible colour.</span></label>
     <label class="layer sub"><input type="checkbox" id="l-ctxg" checked>
       <span class="name">CTX ~5 m, global<span class="badge b-src">SOURCE</span><span class="badge b-3p">THIRD-PARTY HOST</span></span>
-      <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Shown raw (greyscale, as recorded) unless "Colourise CTX with Viking" is on.</span></label>
+      <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Shown raw (greyscale, as recorded) unless "Colourise CTX with Viking" is on. Limited to 70° S–70° N (the polar mosaic is a seasonal patchwork); coverage gaps are filled with greyscale Viking.</span></label>
     <label class="layer"><input type="checkbox" id="l-elev">
       <span class="name">Elevation + hillshade<span class="badge b-der">DERIVED</span></span>
       <span class="meta">Colour from MOLA elevation, shaded by a hillshade from the same DEM.</span></label>
@@ -695,7 +695,19 @@ let ctxGlobalErrors = 0;
 ctxGlobalProvider.errorEvent.addEventListener(() => {
   if (++ctxGlobalErrors === 5) $('ctxg-meta').textContent += ' Some tiles failed to load from astro.arcgis.com.';
 });
-const ctxGlobalLayer = viewer.imageryLayers.addImageryProvider(ctxGlobalProvider);
+// Near the poles the CTX mosaic is a patchwork of strips from different seasons (frost vs none) that
+// fan out on the lat/lon grid, so CTX is limited to CTX_LAT; beyond it the map shows Viking only.
+const CTX_LAT = 70;
+const ctxLatRect = C.Rectangle.fromDegrees(-180, -CTX_LAT, 180, CTX_LAT);
+// Gaps in CTX coverage are filled with greyscale Viking, brightness-matched to CTX (means ~96 vs ~130),
+// drawn at the same zoom levels as CTX, so close-up views don't show brown slivers between grey strips.
+const vikingGreyLayer = new C.ImageryLayer(vikingProvider, { rectangle: ctxLatRect });
+viewer.imageryLayers.add(vikingGreyLayer);
+vikingGreyLayer.saturation = 0;
+vikingGreyLayer.brightness = 1.35;
+vikingGreyLayer.minimumTerrainLevel = 6;
+const ctxGlobalLayer = new C.ImageryLayer(ctxGlobalProvider, { rectangle: ctxLatRect });
+viewer.imageryLayers.add(ctxGlobalLayer);
 ctxGlobalLayer.alpha = 1.0;   // raw CTX, opaque: each zoom level shows one real source, no blending
 ctxGlobalLayer.minimumTerrainLevel = 6;
 
@@ -779,7 +791,8 @@ class ColourisedCtxProvider {
     return done.then(b => b || emptyTile()).finally(() => { ctxInFlight--; });
   }
 }
-const ctxColourGlobalLayer = viewer.imageryLayers.addImageryProvider(new ColourisedCtxProvider());
+const ctxColourGlobalLayer = new C.ImageryLayer(new ColourisedCtxProvider(), { rectangle: ctxLatRect });
+viewer.imageryLayers.add(ctxColourGlobalLayer);
 ctxColourGlobalLayer.alpha = 1.0;
 ctxColourGlobalLayer.minimumTerrainLevel = 6;
 // Our click handler owns selection; drop Cesium's double-click-to-track
@@ -938,6 +951,7 @@ function applyCtxGlobal() {
   const on = $('l-ctxg').checked, colour = $('l-ctx-colour').checked;
   ctxColourGlobalLayer.show = on && colour;
   ctxGlobalLayer.show = on && !colour;
+  vikingGreyLayer.show = on && !colour;     // grey gap-fill only under raw (grey) CTX
 }
 $('l-ctxg').onchange = applyCtxGlobal;
 $('l-ctx-colour').addEventListener('change', applyCtxGlobal);
