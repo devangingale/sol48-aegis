@@ -178,7 +178,7 @@
         <input type="checkbox" id="l-terrain" checked>
         <span class="sw" style="background:linear-gradient(135deg,#6b6b6b,#d0d0d0)"></span>
         <span class="name">MOLA terrain <span class="badge b-src">SOURCE</span></span>
-        <span class="meta">3D relief from MGS MOLA MEGDR, 463 m/px (NASA PDS). Outside the DEM box: flat placeholder.</span>
+        <span class="meta">3D relief from MGS MOLA MEGDR, 463 m/px (NASA PDS). The outer ~5 km is feathered into the flat placeholder outside the DEM box.</span>
       </label>
       <label class="layer">
         <input type="checkbox" id="l-elev" checked>
@@ -333,14 +333,20 @@ function sampleDem(lon, lat) {
   return (g(x0, y0) * (1 - tx) + g(x1, y0) * tx) * (1 - ty) + (g(x0, y1) * (1 - tx) + g(x1, y1) * tx) * ty;
 }
 
-// Inside the box: DEM. Within 0.3° outside: fade to the DEM mean. Beyond: flat placeholder at the mean.
-const FADE = 0.3;
+// Edge feather, inward only: the outer FEATHER degrees of the crop blend linearly from the DEM to
+// the placeholder (flat at the DEM mean), so nothing outside the crop is extrapolated.
+// 0.083° ≈ 5 km ≈ 10 DEM pixels.
+const FEATHER = 0.083;
+// 0 at the crop edge (or outside), rising linearly to 1 at FEATHER degrees inside
+function featherWeight(lon, lat) {
+  const d = Math.min(lon - BOX.w, BOX.e - lon, lat - BOX.s, BOX.n - lat);
+  return Math.min(Math.max(d / FEATHER, 0), 1);
+}
 function height(lon, lat) {
-  const dx = Math.max(BOX.w - lon, 0, lon - BOX.e), dy = Math.max(BOX.s - lat, 0, lat - BOX.n);
-  const d = Math.hypot(dx, dy);
-  if (d >= FADE) return mean;
-  const t = d / FADE;
-  return sampleDem(lon, lat) * (1 - t) + mean * t;
+  const t = featherWeight(lon, lat);
+  if (t === 0) return mean;
+  if (t === 1) return sampleDem(lon, lat);
+  return mean + (sampleDem(lon, lat) - mean) * t;
 }
 
 const ell = C.Ellipsoid.MARS;
@@ -407,7 +413,10 @@ for (let k = 0; k < dem.data.length; k++) {
   const rgb = ramp((dem.data[k] - min) / (max - min));
   const shade = Math.min(1.25, 0.25 + hs.data[k] / 255);
   for (let c = 0; c < 3; c++) img.data[4 * k + c] = Math.min(255, rgb[c] * shade);
-  img.data[4 * k + 3] = 255;
+  // Fade the drape over the same edge band as the terrain, at this pixel's centre
+  const i = k % dem.w, j = Math.floor(k / dem.w);
+  const lon = BOX.w + (i + 0.5) * (BOX.e - BOX.w) / dem.w, lat = BOX.n - (j + 0.5) * (BOX.n - BOX.s) / dem.h;
+  img.data[4 * k + 3] = Math.round(255 * featherWeight(lon, lat));
 }
 ctx.putImageData(img, 1, 1);
 const px = (BOX.e - BOX.w) / dem.w, py = (BOX.n - BOX.s) / dem.h;
@@ -554,8 +563,10 @@ function inspect(lon, lat) {
   pickEnt.position = C.Cartesian3.fromDegrees(lon, lat, 0, ell);
   pickEnt.show = true;
   const inDem = inBox(BOX, lon, lat), inCtx = inBox(CTX, lon, lat);
+  const feathered = inDem && featherWeight(lon, lat) < 1;
   const elev = inDem
-    ? `${fmtM(sampleDem(lon, lat))}<small>MOLA, bilinear between 463 m posts. Relative to the MOLA areoid.</small>`
+    ? `${fmtM(sampleDem(lon, lat))}<small>MOLA, bilinear between 463 m posts. Relative to the MOLA areoid.${
+        feathered ? ' In the 5 km edge band: the 3D surface here is blended toward the placeholder; this value is the DEM\'s.' : ''}</small>`
     : `—<small>No DEM data here. The surface shown is a flat placeholder.</small>`;
   $('insp-dl').innerHTML = `
     <dt>Latitude</dt><dd>${fmtLat(lat)}</dd>

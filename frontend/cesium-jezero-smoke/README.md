@@ -52,7 +52,11 @@ On screens 720 px wide or less, the panel sections start collapsed.
 - **Source values:** MOLA elevations (site panel, inspector, legend range) are read from the DEM,
   bilinear between 463 m posts, relative to the MOLA areoid. CTX is observed brightness.
 - **Derived visualisation:** elevation colours, hillshade (sun azimuth 315°, altitude 45°),
-  vertical exaggeration, and the flat placeholder surface outside the DEM.
+  vertical exaggeration, the flat placeholder surface outside the DEM, and the edge feather.
+- **Edge feather:** the outer 0.083° (≈5 km, ≈10 DEM pixels) inside the crop blends linearly from
+  the DEM to the placeholder height (the DEM mean), and the elevation drape fades out over the same
+  band (`FEATHER` and `featherWeight()` in `index.html`). Nothing outside the crop is extrapolated.
+  Readouts in the band still show the DEM's own value and say the 3D surface there is blended.
 - **Overlays:** exploration zone, coverage outlines, markers.
 - **Stated facts:** the crater is about 45 km across (`poc-qgis/README.md`); Perseverance landed near
   18.44° N, 77.45° E on 18 February 2021 (NASA-reported, rounded). The Jezero marker is the
@@ -71,6 +75,8 @@ On screens 720 px wide or less, the panel sections start collapsed.
 
 - The DEM is a 1° box, about 11% of the 200 km exploration zone. Outside it the surface is a flat
   placeholder at the DEM mean, not data.
+- The edge feather flattens the outermost ~5 km of real relief. CTX's western edge sits about
+  0.06° inside the crop, so a thin strip of CTX lies on feathered terrain.
 - MOLA heights are relative to the areoid but drawn on the ellipsoid, so the 3D surface height is
   approximate. Readouts show the DEM value itself.
 - The CTX texture (6 m) sits on 463 m MOLA terrain, so the relief under it is much coarser than the
