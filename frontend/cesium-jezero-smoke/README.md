@@ -14,6 +14,7 @@ sh frontend/cesium-jezero-smoke/fetch-mola-global.sh   # global relief, ~1.5 min
 sh frontend/cesium-jezero-smoke/colourise-ctx.sh       # colourised CTX, ~30 s, after fetch-ctx.sh
 sh frontend/cesium-jezero-smoke/fetch-names.sh         # IAU place names, a few seconds
 sh frontend/cesium-jezero-smoke/fetch-ctx-dtm.sh       # Jezero 20 m CTX relief, 9.7 MB
+sh frontend/cesium-jezero-smoke/fetch-ez-sites.sh      # 39 Exploration Zone CTX images, ~60 MB, ~2 min
 ```
 
 Then serve the **repo root** (the page reads `../../poc-qgis/`) and open the page in a visible tab:
@@ -160,6 +161,14 @@ source, so tiles don't look patchy.
   detail), so it blends in without a step. It's the finest terrain source: inside its footprint it
   replaces MOLA, blending over its outer ~1.2 km. The inspector reports it, with slope over a 40 m
   baseline (e.g. 7.5° at the delta front, where MOLA shows ~1°). Sub-layer "CTX 20 m relief (Jezero)".
+- **Exploration Zones:** USGS CTX mosaics of NASA's candidate human Exploration Zones (2015 Human
+  Landing Sites workshop; NASA MRO CTX images, block-adjusted), one 1.4–4 GB GeoTIFF per site at ~5 m.
+  `fetch-ez-sites.sh` reads only each file's reduced-resolution level ~3,000 px across (~80 m/px; a
+  few at ~160 m), via HTTP range reads, so all 39 sites take ~60 MB (`data/sites/`, gitignored) and
+  ~2 minutes. `data/sites/sites.json` lists each site's bounds, sizes and source URL. In the page:
+  38 cyan markers (Jezero keeps its own detailed data), a View → Site selector, a details card, the
+  selected zone's footprint, and each zone's texture loaded only within ~2,500 km of the camera,
+  under the 5 m global CTX.
 - **Downloads:** only files for our sites are downloaded (disk space); global layers are streamed.
 - **Jezero imagery:** Mars 2020 Terrain Relative Navigation CTX orthomosaic (Fergason et al., USGS
   Astrogeology, from NASA MRO CTX images), 6 m/px, 5322 × 5040 px, 77.16–77.70° E, 18.21–18.72° N,

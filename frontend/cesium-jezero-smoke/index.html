@@ -204,6 +204,8 @@
     <p class="cite">Whole planet: Viking colour + MOLA relief · Jezero: MOLA 463 m + CTX 6 m · NASA mission data</p>
 
     <h2>View</h2>
+    <div class="row"><label for="sitesel">Site:</label>
+      <select id="sitesel"><option value="jezero">Jezero (detailed)</option></select></div>
     <div class="row"><label for="camsel">Camera:</label>
       <select id="camsel">
         <option value="jezero">Jezero overview</option>
@@ -267,6 +269,12 @@
     <label class="layer"><input type="checkbox" id="l-zone" checked>
       <span class="name">Exploration zone (100 km)<span class="badge b-ovl">OVERLAY</span></span>
       <span class="meta">100 km radius around the site marker.</span></label>
+    <label class="layer" id="row-ez"><input type="checkbox" id="l-ez" checked>
+      <span class="name">Exploration Zones (NASA)<span class="badge b-ovl">OVERLAY</span></span>
+      <span class="meta" id="ez-meta">NASA's candidate human landing sites (2015 workshop): 38 cyan markers plus Jezero. Click one for details, or pick it under View → Site.</span></label>
+    <label class="layer sub" id="row-ez-img"><input type="checkbox" id="l-ez-img" checked>
+      <span class="name">Zone CTX images (~80 m)<span class="badge b-src">SOURCE</span></span>
+      <span class="meta">USGS CTX mosaic of each zone (NASA MRO CTX), reduced to ~80 m/px. Loads when you're within ~2,500 km. Under the 5 m CTX when zoomed in.</span></label>
     <label class="layer" id="row-names"><input type="checkbox" id="l-names" checked>
       <span class="name">Place names (IAU)<span class="badge b-ovl">OVERLAY</span></span>
       <span class="meta" id="names-meta">Official names from the IAU/USGS Gazetteer of Planetary Nomenclature. Larger features show from farther away. Click a name for details.</span></label>
@@ -339,6 +347,13 @@
       <svg viewBox="0 0 24 24"><path d="M3 3h7v2H5v5H3zm11 0h7v7h-2V5h-5zM3 14h2v5h5v2H3zm16 0h2v7h-7v-2h5z"/></svg></button></div>
 
     <div id="cards">
+      <section class="card" id="ez" hidden>
+        <div class="hd"><div><h3 id="ez-name"></h3><div class="sub">NASA candidate human Exploration Zone</div></div>
+          <button class="x" data-close="ez" aria-label="Close">×</button></div>
+        <dl id="ez-dl"></dl>
+        <div class="actions"><button id="ez-fly">Fly here</button><a id="ez-link" target="_blank" rel="noopener"
+          style="flex:1;display:grid;place-items:center;font-size:13px;color:var(--blue)">Source mosaic ↗</a></div>
+      </section>
       <section class="card" id="feat" hidden>
         <div class="hd"><div><h3 id="feat-name"></h3><div class="sub" id="feat-sub"></div></div>
           <button class="x" data-close="feat" aria-label="Close">×</button></div>
@@ -981,6 +996,96 @@ $('site-dl').innerHTML = `
   <dt>Relief here</dt><dd>${dtm ? 'CTX DTM 20 m' : 'MOLA 463 m'}<small>${dtm
     ? 'Mars 2020 CTX elevation model, same footprint as the image' : 'Run fetch-ctx-dtm.sh for 20 m relief'}</small></dd>`;
 
+// ---------- Exploration Zones ----------
+// NASA's candidate human landing sites with a USGS CTX mosaic each (fetch-ez-sites.sh). Jezero is skipped
+// here: it has its own, more detailed data. Markers and labels are primitives so the de-clutter can
+// manage them; each site's ~80 m texture is only added while the camera is within EZ_NEAR.
+let ezSites = [];
+try { const r = await fetch('data/sites/sites.json'); if (r.ok) ezSites = (await r.json()).filter(s => s.id !== 'jezero'); } catch (e) {}
+const ezLabels = scene.primitives.add(new C.LabelCollection({ scene }));
+const ezPoints = scene.primitives.add(new C.PointPrimitiveCollection());
+const EZ_COLOR = C.Color.fromCssColorString('#5fe0ff');
+for (const s of ezSites) {
+  s.lon = (s.w + s.e) / 2; s.lat = (s.s + s.n) / 2;
+  s.label = ezLabels.add({ id: { ezId: s.id }, text: s.name, font: '600 13px Roboto, system-ui, sans-serif',
+    fillColor: EZ_COLOR, outlineColor: C.Color.BLACK, outlineWidth: 3, style: C.LabelStyle.FILL_AND_OUTLINE,
+    pixelOffset: new C.Cartesian2(0, -17), horizontalOrigin: C.HorizontalOrigin.CENTER, verticalOrigin: C.VerticalOrigin.CENTER,
+    disableDepthTestDistance: 3e5, show: false });
+  s.point = ezPoints.add({ id: { ezId: s.id }, color: EZ_COLOR, pixelSize: 9, outlineColor: C.Color.BLACK, outlineWidth: 2,
+    disableDepthTestDistance: 3e5 });
+  $('sitesel').add(new Option(s.name, s.id));
+}
+function placeSites() {
+  const exag = scene.verticalExaggeration, on = $('l-terrain').checked;
+  for (const s of ezSites) s.label.position = s.point.position =
+    C.Cartesian3.fromDegrees(s.lon, s.lat, (on ? height(s.lon, s.lat) * exag : 0) + 300, ell);
+}
+placeSites();
+const ezBoxEnt = viewer.entities.add({ show: false, polyline: { positions: [], width: 2,
+  material: new C.PolylineDashMaterialProperty({ color: EZ_COLOR, dashLength: 16 }), clampToGround: true } });
+if (!ezSites.length) {
+  $('ez-meta').textContent = 'Not found. Run fetch-ez-sites.sh to download them (~60 MB for 39 sites).';
+  for (const id of ['l-ez', 'l-ez-img']) { $(id).checked = false; $(id).disabled = true; }
+  $('row-ez').classList.add('disabled'); $('row-ez-img').classList.add('disabled');
+}
+// Textures: add near the camera, drop far away (hysteresis), below the 5 m CTX layer
+const EZ_NEAR = 2.5e6, EZ_FAR = 4e6;
+async function updateEzImagery() {
+  const on = $('l-ez-img').checked;
+  for (const s of ezSites) {
+    const d = C.Cartesian3.distance(camera.positionWC, C.Cartesian3.fromDegrees(s.lon, s.lat, 0, ell));
+    if (on && d < EZ_NEAR && !s.layer && !s.loading) {
+      s.loading = true;
+      try {
+        const qx = (s.e - s.w) / s.px[0], qy = (s.n - s.s) / s.px[1];   // the texture has a 1 px transparent border
+        const prov = await C.SingleTileImageryProvider.fromUrl(`data/${s.file}`, {
+          rectangle: C.Rectangle.fromDegrees(s.w - qx, s.s - qy, s.e + qx, s.n + qy), ellipsoid: ell,
+          credit: 'Exploration Zone CTX mosaics: NASA/JPL/MSSS, USGS Astrogeology' });
+        s.layer = new C.ImageryLayer(prov);
+        viewer.imageryLayers.add(s.layer, viewer.imageryLayers.indexOf(ctxGlobalLayer));
+      } catch (e) { s.failed = true; } finally { s.loading = false; }
+    } else if (s.layer && (!on || d > EZ_FAR)) {
+      viewer.imageryLayers.remove(s.layer, true); s.layer = null;
+    }
+  }
+}
+$('l-ez-img').onchange = updateEzImagery;
+$('l-ez').onchange = () => { ezPoints.show = $('l-ez').checked; if (!$('l-ez').checked) ezBoxEnt.show = false; declutter(true); };
+let shownEz = null;
+function showEz(id) {
+  const s = ezSites.find(x => x.id === id);
+  if (!s) return;
+  shownEz = s;
+  const kmW = R_MARS * C.Math.toRadians(s.e - s.w) * Math.cos(C.Math.toRadians(s.lat)) / 1000, kmH = R_MARS * C.Math.toRadians(s.n - s.s) / 1000;
+  const cell = detailOn && cellAt(s.lon, s.lat), z = height(s.lon, s.lat);
+  $('ez-name').textContent = s.name;
+  $('ez-dl').innerHTML = `
+    <dt>Centre</dt><dd>${fmtLat(s.lat)}<br>${fmtLon(s.lon)}</dd>
+    <dt>Extent</dt><dd>${fmtLon(s.w).replace(/\.\d+/, m => m.slice(0, 3))} – ${fmtLon(s.e).replace(/\.\d+/, m => m.slice(0, 3))}<br>${
+      fmtLat(s.s).replace(/\.\d+/, m => m.slice(0, 3))} – ${fmtLat(s.n).replace(/\.\d+/, m => m.slice(0, 3))}<small>≈${kmW.toFixed(0)} × ${kmH.toFixed(0)} km</small></dd>
+    <dt>Elevation ${badge('src', 'MOLA')}</dt><dd>${fmtM(z)}<small>At the centre, ${cell ? '463 m MOLA (loaded on demand)' : `MOLA ~${globalKm.toFixed(1)} km grid (fly closer for 463 m)`}</small></dd>
+    <div class="kicker">Imagery</div>
+    <dt>CTX mosaic</dt><dd>~${s.native_m.toFixed(0)} m/px<small>USGS block-adjusted mosaic of NASA MRO CTX images</small></dd>
+    <dt>Shown here</dt><dd>~${s.tex_m.toFixed(0)} m/px<small>${s.px[0]} × ${s.px[1]} px reduced level; the 5 m global CTX takes over when zoomed in</small></dd>
+    <dt>Coverage</dt><dd>${Math.round(s.coverage * 100)}%<small>Of the zone's bounding box</small></dd>
+    ${nearestNames(s.lon, s.lat)}`;
+  $('ez-link').href = s.source;
+  $('ez').hidden = false;
+  ezBoxEnt.polyline.positions = C.Cartesian3.fromDegreesArray([s.w, s.s, s.e, s.s, s.e, s.n, s.w, s.n, s.w, s.s], ell);
+  ezBoxEnt.show = $('l-ez').checked;
+}
+function flyToEz(s) {
+  stopTour(); stopOrbit(); showEz(s.id);
+  const km = Math.max(s.e - s.w, s.n - s.s) * Math.PI / 180 * R_MARS;
+  ensure3D().then(() => flyAim({ lon: s.lon, lat: s.lat, range: km * 1.6, heading: 0, pitch: -55 }, 2.5));
+}
+$('ez-fly').onclick = () => shownEz && flyToEz(shownEz);
+$('sitesel').onchange = e => {
+  const id = e.target.value;
+  if (id === 'jezero') { stopTour(); stopOrbit(); $('ez').hidden = true; ezBoxEnt.show = false; ensure3D().then(() => fly(VIEW_JEZERO)); }
+  else flyToEz(ezSites.find(s => s.id === id));
+};
+
 // ---------- Place names ----------
 // IAU/USGS Gazetteer (fetch-names.sh). Each name shows once the camera is within ~12x its feature's
 // diameter (120 km minimum). Jezero is skipped: the site marker already labels it.
@@ -1003,6 +1108,7 @@ for (let i = 0; i < names.length; i++) {
 }
 // Put each label on the rendered surface (terrain height x exaggeration, plus a little lift)
 function placeNames() {
+  placeSites();
   const exag = scene.verticalExaggeration, on = $('l-terrain').checked;
   for (const [label, f] of nameRefs)
     label.position = C.Cartesian3.fromDegrees(f.lon, f.lat, (on ? height(f.lon, f.lat) * exag : 0) + 400, ell);
@@ -1027,6 +1133,19 @@ function declutter(force) {
   const sitePos = C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, ($('l-terrain').checked ? height(SITE.lon, SITE.lat) * scene.verticalExaggeration : 0), ell);
   const sp = C.SceneTransforms.worldToWindowCoordinates(scene, sitePos);
   if (sp) rects.push({ x: sp.x - 34, y: sp.y - 34, w: 68, h: 44 });      // "Jezero" label + marker
+  // Exploration Zone labels next, ahead of ordinary place names
+  const ezOn = $('l-ez').checked;
+  for (const s of ezSites) {
+    let show = false;
+    if (ezOn && (!occ || occ.isPointVisible(C.Cartesian3.fromDegrees(s.lon, s.lat, 0, ell)))) {
+      const p = C.SceneTransforms.worldToWindowCoordinates(scene, s.label.position);
+      if (p && p.x > -60 && p.y > -10 && p.x < w + 60 && p.y < h + 10) {
+        const tw = s.name.length * 8 + 8, r = { x: p.x - tw / 2, y: p.y - 26, w: tw, h: 32 };
+        if (!rects.some(q => rectsOverlap(q, r))) { rects.push(r); show = true; }
+      }
+    }
+    s.label.show = show;
+  }
   const namesOn = $('l-names').checked;
   for (const [label, f, far, cw] of nameRefs) {
     let show = false;
@@ -1149,6 +1268,7 @@ handler.setInputAction(e => {
   const picked = scene.pick(e.position);
   if (picked?.id === siteEnt) { $('site').hidden = false; return; }
   if (picked?.id?.featureIdx !== undefined) { showFeature(picked.id.featureIdx); return; }
+  if (picked?.id?.ezId !== undefined) { showEz(picked.id.ezId); return; }
   if (toolMode === 'pan') return;
   const p = pickDeg(e.position);
   if (!p) return;
@@ -1166,7 +1286,7 @@ handler.setInputAction(e => {
 }, C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
 handler.setInputAction(e => {
   const hov = scene.pick(e.endPosition)?.id;
-  scene.canvas.style.cursor = hov === siteEnt || hov?.featureIdx !== undefined ? 'pointer'
+  scene.canvas.style.cursor = hov === siteEnt || hov?.featureIdx !== undefined || hov?.ezId !== undefined ? 'pointer'
     : toolMode === 'inspect' ? 'crosshair' : toolMode === 'fly' ? 'zoom-in' : '';
 }, C.ScreenSpaceEventType.MOUSE_MOVE);
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => {
@@ -1467,7 +1587,7 @@ async function maybeLoadDetail() {
     setTimeout(maybeLoadDetail, 0);   // the camera may have moved on while this area loaded
   }
 }
-camera.moveEnd.addEventListener(() => { drawGrid(); maybeLoadDetail(); });
+camera.moveEnd.addEventListener(() => { drawGrid(); maybeLoadDetail(); updateEzImagery(); });
 
 $('feat-fly').onclick = () => {
   const f = shownFeature;
