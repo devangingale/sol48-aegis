@@ -5,11 +5,12 @@ data. Not the real AEGIS frontend; a staging ground before that.
 
 ## Run
 
-Fetch the CTX texture once (needs GDAL, or QGIS.app, plus Python with Pillow). The output goes to
+Fetch the data once: the CTX texture (needs GDAL, or QGIS.app, plus Python with Pillow). The output goes to
 `data/`, which is gitignored:
 
 ```sh
 sh frontend/cesium-jezero-smoke/fetch-ctx.sh
+sh frontend/cesium-jezero-smoke/fetch-mola-global.sh   # global relief, ~1.5 min
 ```
 
 Then serve the **repo root** (the page reads `../../poc-qgis/`) and open the page in a visible tab:
@@ -70,17 +71,29 @@ Below 760 px wide, the panel stacks above the map.
 
 ## Data
 
-- Terrain: MGS MOLA MEGDR 128 px/deg (463 m), NASA PDS. 1° × 1° crop, 77.10–78.10° E,
-  17.91–18.91° N, ≈56 × 59 km.
-- Imagery: Mars 2020 Terrain Relative Navigation CTX orthomosaic (Fergason et al., USGS Astrogeology,
-  from NASA MRO CTX images), 6 m/px, 5322 × 5040 px, 77.16–77.70° E, 18.21–18.72° N, ≈30 × 30 km.
-  If `data/` is missing, the page runs without it.
+- **Global imagery:** Viking MDIM 2.1 colour mosaic (NASA Viking Orbiter images, mosaic by USGS
+  Astrogeology), **streamed live** from NASA Mars Trek (JPL) as map tiles, levels 0–7 (down to
+  ~330 m/px). Needs internet during the demo; if trek.nasa.gov is unreachable the globe shows its
+  base colour and the layer row says so. Trek's tile grid is 2 × 1 at level 0, the same as Cesium's
+  `GeographicTilingScheme`, and it sends `Access-Control-Allow-Origin: *`.
+- **Global relief:** USGS MOLA DEM global mosaic (NASA MGS MOLA data), 463 m source, reduced to a
+  2880 × 1440 grid (~7.4 km/px) by `fetch-mola-global.sh`: the centre sample of every 16 × 16 block,
+  fetched as parallel byte-range reads (~130 MB, about 1.5 min). Output `data/mola_global_7km.tif`
+  (5.5 MB, gitignored). Range −8,170 to +21,184 m. Over the Jezero box its mean matches the crop's
+  (−2,300 m). Without it the globe is the old flat placeholder.
+- **Jezero terrain:** MGS MOLA MEGDR 128 px/deg (463 m), NASA PDS. 1° × 1° crop, 77.10–78.10° E,
+  17.91–18.91° N, ≈56 × 59 km. Its outer ~5 km feathers into the global grid.
+- **Jezero imagery:** Mars 2020 Terrain Relative Navigation CTX orthomosaic (Fergason et al., USGS
+  Astrogeology, from NASA MRO CTX images), 6 m/px, 5322 × 5040 px, 77.16–77.70° E, 18.21–18.72° N,
+  ≈30 × 30 km. If `data/` is missing, the page runs without it.
 - No Cesium ion: `baseLayer: false`, `geocoder: false`, no access token.
 
 ## Known limits
 
-- The DEM is a 1° box, about 11% of the 200 km exploration zone. Outside it the surface is a flat
-  placeholder at the DEM mean, not data.
+- The Jezero DEM is a 1° box, about 11% of the 200 km exploration zone. Outside it, relief is the
+  ~7.4 km global grid, which smooths out anything smaller than tens of kilometres.
+- Global imagery depends on trek.nasa.gov at demo time. Mirroring the tiles locally (levels 0–5,
+  ~120 MB) would remove that dependency.
 - The edge feather flattens the outermost ~5 km of real relief. CTX's western edge sits about
   0.06° inside the crop, so a thin strip of CTX lies on feathered terrain.
 - MOLA heights are relative to the areoid but drawn on the ellipsoid, so the 3D surface height is

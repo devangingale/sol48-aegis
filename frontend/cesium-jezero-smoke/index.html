@@ -185,7 +185,7 @@
     <div class="title">
       <h1>Jezero Crater Terrain Viewer for Human Exploration Planning</h1>
     </div>
-    <p class="cite">MOLA 463 m terrain with CTX 6 m imagery · NASA mission data</p>
+    <p class="cite">Whole planet: Viking colour + MOLA relief · Jezero: MOLA 463 m + CTX 6 m · NASA mission data</p>
 
     <h2>View</h2>
     <div class="row"><label for="camsel">Camera:</label>
@@ -208,10 +208,11 @@
       <button class="mini" id="ex-true">True scale (1×)</button></div>
 
     <div class="notes">
-      • Terrain: MGS MOLA MEGDR, 128 px/deg ≈ 463 m (NASA PDS)<br>
-      • Imagery: MRO CTX orthomosaic, 6 m/px (USGS for Mars 2020)<br>
-      • Elevations: relative to the MOLA areoid<br>
-      • Outside the 1° DEM crop: flat placeholder, not data
+      • Global imagery: Viking colour mosaic, streamed from NASA Mars Trek<br>
+      • Global relief: MOLA, ~7.4 km grid (USGS mosaic of NASA MGS data)<br>
+      • Jezero terrain: MGS MOLA MEGDR, 128 px/deg ≈ 463 m (NASA PDS)<br>
+      • Jezero imagery: MRO CTX orthomosaic, 6 m/px (USGS for Mars 2020)<br>
+      • Elevations: relative to the MOLA areoid
     </div>
 
     <div class="run"><button id="explore">▶ Explore Jezero (Guided Tour)</button></div>
@@ -219,7 +220,10 @@
     <h2>Map Layers</h2>
     <label class="layer"><input type="checkbox" id="l-terrain" checked>
       <span class="name">MOLA terrain<span class="badge b-src">SOURCE</span></span>
-      <span class="meta">3D relief, 463 m/px. The outer ~5 km is feathered into the flat placeholder.</span></label>
+      <span class="meta" id="terrain-meta">3D relief. Jezero: 463 m/px crop, its outer ~5 km feathered into the global MOLA grid.</span></label>
+    <label class="layer" id="row-viking"><input type="checkbox" id="l-viking" checked>
+      <span class="name">Viking colour mosaic (global)<span class="badge b-src">SOURCE</span></span>
+      <span class="meta" id="viking-meta">Viking Orbiter colour images, MDIM 2.1. Streamed live from NASA Mars Trek; needs internet.</span></label>
     <label class="layer"><input type="checkbox" id="l-elev" checked>
       <span class="name">Elevation + hillshade<span class="badge b-der">DERIVED</span></span>
       <span class="meta">Colour from MOLA elevation, shaded by a hillshade from the same DEM.</span></label>
@@ -280,7 +284,7 @@
     </button>
     <div id="maptype" class="ctl" role="group" aria-label="Map type">
       <button id="mt-elev">Elevation</button>
-      <button id="mt-img" class="on">CTX Imagery</button>
+      <button id="mt-img" class="on">Imagery</button>
     </div>
     <div id="fs" class="ctl"><button id="fs-btn" aria-label="Full screen map" title="Full screen map">
       <svg viewBox="0 0 24 24"><path d="M3 3h7v2H5v5H3zm11 0h7v7h-2V5h-5zM3 14h2v5h5v2H3zm16 0h2v7h-7v-2h5z"/></svg></button></div>
@@ -364,8 +368,28 @@ function sampleDem(lon, lat) {
   return (g(x0, y0) * (1 - tx) + g(x1, y0) * tx) * (1 - ty) + (g(x0, y1) * (1 - tx) + g(x1, y1) * tx) * ty;
 }
 
-// Edge feather, inward only: the outer FEATHER degrees of the crop blend linearly from the DEM to
-// the placeholder (flat at the DEM mean), so nothing outside the crop is extrapolated.
+// Coarse global MOLA grid (fetch-mola-global.sh): 2880 x 1440, ~7.4 km/px, -180..180° E, 90..-90° N,
+// metres relative to the MOLA areoid like the crop. Optional: without it the globe is a flat placeholder.
+const GLOBAL_URL = 'data/mola_global_7km.tif';
+const MOLA_NODATA = -32768;
+let globalDem = null;
+try { globalDem = await readTif(GLOBAL_URL); } catch (e) { console.warn('[smoke] global MOLA grid not loaded:', e.message); }
+const globalKm = globalDem ? 2 * Math.PI * R_MARS / globalDem.w / 1000 : 0;
+
+// Bilinear at pixel centres; wraps in longitude, clamps at the poles
+function sampleGlobal(lon, lat) {
+  const { data, w, h } = globalDem;
+  const fx = ((((lon + 180) % 360) + 360) % 360) / 360 * w - 0.5;
+  const fy = Math.min(Math.max((90 - lat) / 180 * h - 0.5, 0), h - 1);
+  const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+  const y1 = Math.min(y0 + 1, h - 1);
+  const g = (x, y) => { const v = data[y * w + ((x % w) + w) % w]; return v === MOLA_NODATA ? mean : v; };
+  return (g(x0, y0) * (1 - tx) + g(x0 + 1, y0) * tx) * (1 - ty) + (g(x0, y1) * (1 - tx) + g(x0 + 1, y1) * tx) * ty;
+}
+const baseHeight = (lon, lat) => globalDem ? sampleGlobal(lon, lat) : mean;
+
+// Edge feather, inward only: the outer FEATHER degrees of the 463 m crop blend linearly into the base
+// surface (global MOLA, or the flat placeholder without it), so nothing outside the crop is extrapolated.
 // 0.083° ≈ 5 km ≈ 10 DEM pixels.
 const FEATHER = 0.083;
 // 0 at the crop edge (or outside), rising linearly to 1 at FEATHER degrees inside
@@ -375,9 +399,10 @@ function featherWeight(lon, lat) {
 }
 function height(lon, lat) {
   const t = featherWeight(lon, lat);
-  if (t === 0) return mean;
+  if (t === 0) return baseHeight(lon, lat);
   if (t === 1) return sampleDem(lon, lat);
-  return mean + (sampleDem(lon, lat) - mean) * t;
+  const base = baseHeight(lon, lat);
+  return base + (sampleDem(lon, lat) - base) * t;
 }
 
 const ell = C.Ellipsoid.MARS;
@@ -421,6 +446,22 @@ const scene = viewer.scene;
 const camera = viewer.camera;
 scene.globe.baseColor = C.Color.fromCssColorString('#7a4a33');
 scene.verticalExaggeration = 3;
+
+// Global texture, streamed live from NASA Mars Trek (JPL): Viking MDIM 2.1 colour mosaic, 232 m source.
+// Trek's EQ tile grid is 2 x 1 tiles at level 0, the same as Cesium's GeographicTilingScheme, rows from
+// the north. Level 7 ≈ 330 m/px. Needs internet; without it the globe shows its base colour.
+const TREK_VIKING = 'https://trek.nasa.gov/tiles/Mars/EQ/Mars_Viking_MDIM21_ClrMosaic_global_232m/1.0.0/default/default028mm';
+const vikingProvider = new C.UrlTemplateImageryProvider({
+  url: `${TREK_VIKING}/{z}/{y}/{x}.jpg`,
+  tilingScheme: new C.GeographicTilingScheme({ ellipsoid: ell }),
+  tileWidth: 256, tileHeight: 256, maximumLevel: 7, hasAlphaChannel: false,
+  credit: 'Viking MDIM 2.1 colour mosaic: NASA / USGS Astrogeology · tiles: NASA Mars Trek (JPL)',
+});
+let vikingErrors = 0;
+vikingProvider.errorEvent.addEventListener(() => {
+  if (++vikingErrors === 1) $('viking-meta').textContent = 'Some tiles failed to load from trek.nasa.gov (offline?).';
+});
+const vikingLayer = viewer.imageryLayers.addImageryProvider(vikingProvider);
 // Our click handler owns selection; drop Cesium's double-click-to-track
 viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
 
@@ -541,6 +582,7 @@ function pickDeg(win) {
 // ---------- Layers ----------
 const bind = (id, fn) => { const el = $(id); el.onchange = () => fn(el.checked); fn(el.checked); };
 bind('l-terrain', on => { viewer.terrainProvider = on ? terrainProvider : flatTerrain; });
+bind('l-viking', on => { vikingLayer.show = on; });
 bind('l-elev', on => { elevLayer.show = on; });
 bind('l-ctx', on => { if (ctxLayer) ctxLayer.show = on; });
 bind('l-cov', on => { demBoxEnt.show = on; ctxBoxEnt.show = on; });
@@ -586,16 +628,21 @@ function inspect(lon, lat) {
   pickEnt.show = true;
   const inDem = inBox(BOX, lon, lat), inCtx = inBox(CTX, lon, lat);
   const feathered = inDem && featherWeight(lon, lat) < 1;
+  const toward = globalDem ? 'the global MOLA grid' : 'the placeholder';
   const elev = inDem
-    ? `${fmtM(sampleDem(lon, lat))}<small>MOLA, bilinear between 463 m posts. Relative to the MOLA areoid.${
-        feathered ? ' In the 5 km edge band: the 3D surface here is blended toward the placeholder; this value is the DEM\'s.' : ''}</small>`
-    : `—<small>No DEM data here. The surface shown is a flat placeholder.</small>`;
+    ? `${fmtM(sampleDem(lon, lat))}<small>MOLA crop, bilinear between 463 m posts. Relative to the MOLA areoid.${
+        feathered ? ` In the 5 km edge band: the 3D surface here is blended toward ${toward}; this value is the crop's.` : ''}</small>`
+    : globalDem
+      ? `${fmtM(sampleGlobal(lon, lat))}<small>Global MOLA grid, bilinear between ~${globalKm.toFixed(1)} km posts. Coarse: local relief is smoothed out. Relative to the MOLA areoid.</small>`
+      : `—<small>No DEM data here. The surface shown is a flat placeholder.</small>`;
+  const sources = [inDem && 'MOLA 463 m', !inDem && globalDem && `MOLA ~${globalKm.toFixed(1)} km`,
+                   inCtx && ctxLayer && 'CTX 6 m', 'Viking colour (Trek)'].filter(Boolean);
   $('insp-dl').innerHTML = `
     <dt>Latitude</dt><dd>${fmtLat(lat)}</dd>
     <dt>Longitude</dt><dd>${fmtLon(lon)}</dd>
-    <dt>Elevation ${inDem ? badge('src', 'MOLA') : ''}</dt><dd>${elev}</dd>
+    <dt>Elevation ${inDem || globalDem ? badge('src', 'MOLA') : ''}</dt><dd>${elev}</dd>
     <dt>From marker</dt><dd>${fmtDist(surfaceDist(SITE.lon, SITE.lat, lon, lat))}<small>Surface distance on the Mars ellipsoid</small></dd>
-    <dt>Data here</dt><dd>${[inDem && 'MOLA DEM', inCtx && ctxLayer && 'CTX 6 m'].filter(Boolean).join(' · ') || 'None'}</dd>`;
+    <dt>Data here</dt><dd>${sources.join(' · ')}</dd>`;
   $('insp').hidden = false;
 }
 
@@ -760,7 +807,7 @@ const STEPS = [
   { title: 'Exploration zone and data coverage', aim: { lon: 77.6, lat: 18.4, range: 450000, heading: 0, pitch: -90 },
     layers: { 'l-zone': true, 'l-cov': true },
     text: `Yellow: the 100 km exploration zone. Blue: the MOLA DEM crop (≈${demEW.toFixed(0)} × ${demNS.toFixed(0)} km).
-           White dashed: the CTX footprint (≈${ctxEW.toFixed(0)} × ${ctxNS.toFixed(0)} km). Outside the DEM the surface is a placeholder.` },
+           White dashed: the CTX footprint (≈${ctxEW.toFixed(0)} × ${ctxNS.toFixed(0)} km). Beyond the crop, relief is the coarse ~7 km global MOLA grid.` },
 ];
 const DWELL = 7000;
 const tour = { on: false, i: 0, playing: true, timer: 0, saved: null, token: 0 };
@@ -784,7 +831,7 @@ async function showStep(i) {
 function startTour() {
   if (tour.on) return;
   tour.on = true; tour.playing = true;
-  tour.saved = ['l-terrain', 'l-elev', 'l-ctx', 'l-cov', 'l-zone'].map(id => [id, $(id).checked]);
+  tour.saved = ['l-terrain', 'l-viking', 'l-elev', 'l-ctx', 'l-cov', 'l-zone'].map(id => [id, $(id).checked]);
   $('t-play').textContent = '❚❚'; $('t-play').setAttribute('aria-label', 'Pause');
   $('tour').hidden = false;
   $('explore').textContent = '■ Stop Guided Tour';
@@ -838,7 +885,9 @@ camera.setView({ destination: C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, 12e6,
 syncMode();
 syncMapType();
 setTimeout(() => { if (!tour.on) goJezero(); }, 1500);
-status(`MOLA ${dem.w}×${dem.h} · CTX ${ctxLayer ? `${CTX_PX.w}×${CTX_PX.h}` : 'missing'} · Cesium ${C.VERSION}`);
+status(`MOLA ${dem.w}×${dem.h} · global ${globalDem ? `${globalDem.w}×${globalDem.h}` : 'missing'} · CTX ${ctxLayer ? `${CTX_PX.w}×${CTX_PX.h}` : 'missing'} · Cesium ${C.VERSION}`);
+if (!globalDem) $('terrain-meta').textContent =
+  '3D relief for the Jezero crop only (463 m/px). Global grid not found: run fetch-mola-global.sh. Elsewhere the globe is a flat placeholder.';
 window.smoke = { viewer, dem: { min, max, mean }, inspect, startTour, stopTour, showStep, tour, setTool };
 </script>
 </body>
