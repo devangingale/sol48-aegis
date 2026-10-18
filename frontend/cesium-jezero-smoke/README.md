@@ -81,15 +81,16 @@ Google-style controls). Its name, logo and Google branding are not reused, and t
 
 Below 760 px wide, the panel stacks above the map.
 
-**Polar regions:** the global CTX is limited to 70° S–70° N. Nearer the poles its mosaic is a
-patchwork of strips from different seasons (frost vs none) that fan out on the lat/lon grid, so the
-map shows Viking colour only there. Inside ±70°, gaps in CTX coverage are filled with greyscale Viking
-(brightness ×1.35 to match CTX), so close-up views have no brown slivers between grey strips.
+**Default imagery:** Viking colour (NASA Trek) everywhere; zoomed in, CTX ~5 m detail coloured with
+Viking (`DERIVED`), with raw greyscale CTX one click away ("Colourise CTX with Viking" off). Colour is
+on by default because Cesium draws near ground with finer tiles than far ground: with raw grey CTX
+the near tiles were grey and the far ones colour, split by a hard tile edge in any tilted view.
 
-**Default imagery (real data, no blending):** Viking colour from NASA Trek when zoomed out; raw CTX
-(~5 m, greyscale as recorded) fully opaque once zoomed in, Jezero's own CTX included. THEMIS and the
-Viking colourising are off by default and one click away. Each zoom level shows a single real
-source, so tiles don't look patchy.
+**How global CTX is drawn:** every tile is composed in a Web Worker. Raw mode keeps CTX pixels
+unchanged and fills coverage gaps with greyscale Viking (×1.35 to match CTX); colour mode applies
+Viking's hue. CTX stops at 70° S/N (the polar mosaic is a seasonal patchwork that fans out on the
+lat/lon grid) and fades out per pixel row over the last 4°, so there's no hard edge against Viking.
+THEMIS stays optional, off by default.
 
 ## Source vs derived
 
