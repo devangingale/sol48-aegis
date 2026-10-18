@@ -15,6 +15,7 @@ sh frontend/cesium-jezero-smoke/colourise-ctx.sh       # colourised CTX, ~30 s, 
 sh frontend/cesium-jezero-smoke/fetch-names.sh         # IAU place names, a few seconds
 sh frontend/cesium-jezero-smoke/fetch-ctx-dtm.sh       # Jezero 20 m CTX relief, 9.7 MB
 sh frontend/cesium-jezero-smoke/fetch-ez-sites.sh      # 39 Exploration Zone CTX images, ~60 MB, ~2 min
+sh frontend/cesium-jezero-smoke/colourise-ez-sites.sh  # colour versions from Viking, ~50 MB, ~3 min
 ```
 
 Then serve the **repo root** (the page reads `../../poc-qgis/`) and open the page in a visible tab:
@@ -81,10 +82,17 @@ Google-style controls). Its name, logo and Google branding are not reused, and t
 
 Below 760 px wide, the panel stacks above the map.
 
-**Default imagery:** Viking colour (NASA Trek) everywhere; zoomed in, CTX ~5 m detail coloured with
-Viking (`DERIVED`), with raw greyscale CTX one click away ("Colourise CTX with Viking" off). Colour is
-on by default because Cesium draws near ground with finer tiles than far ground: with raw grey CTX
-the near tiles were grey and the far ones colour, split by a hard tile edge in any tilted view.
+**Default imagery:** Viking colour (NASA Trek) everywhere, which renders as one consistent source.
+Sites carry their own sharper textures: Jezero's 6 m CTX and, for the selected Exploration Zone, its
+~80 m CTX image, both coloured with Viking so they blend into the globe. The global 5 m CTX is
+optional (off): mixing its tiles with Viking at different zoom levels looks patchy in tilted views
+(near tiles one way, far tiles another), which is why it's no longer the default.
+
+**Exploration Zone colour:** `colourise-ez-sites.sh` reads the ~9 NASA Trek Viking tiles (level 7,
+~330 m) over each zone and writes `data/sites/<id>_colour.webp`: `viking × (ctx / ctx_lowpass)`,
+with the CTX low-pass at Viking's pixel size, so colour and large-scale brightness are Viking's and
+CTX adds the finer detail. Only the selected zone's texture is loaded (several ~3,000 px textures at
+once stalled the page); it's used when the global CTX is off.
 
 **How global CTX is drawn:** every tile is composed in a Web Worker. Raw mode keeps CTX pixels
 unchanged and fills coverage gaps with greyscale Viking (×1.35 to match CTX). Colour mode takes colour

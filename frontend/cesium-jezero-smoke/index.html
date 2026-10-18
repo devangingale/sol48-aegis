@@ -226,7 +226,7 @@
       <button class="mini" id="ex-true">True scale (1×)</button></div>
 
     <div class="notes">
-      • Global imagery: Viking colour (NASA Trek); zoomed in, CTX ~5 m detail coloured with Viking (raw grey CTX one click away)<br>
+      • Global imagery: Viking colour mosaic (NASA Trek); optional 5 m CTX layer<br>
       • Global relief: MOLA, ~7.4 km grid (USGS mosaic of NASA MGS data)<br>
       • Jezero terrain: MGS MOLA MEGDR, 128 px/deg ≈ 463 m (NASA PDS)<br>
       • Jezero imagery: MRO CTX orthomosaic, 6 m/px (USGS for Mars 2020)<br>
@@ -251,9 +251,9 @@
     <label class="layer sub"><input type="checkbox" id="l-themis">
       <span class="name">THEMIS 100 m detail<span class="badge b-src">SOURCE</span></span>
       <span class="meta">Optional, off by default. Mars Odyssey daytime infrared mosaic, down to ~80 m/px, blended at 70% over Viking when zoomed in. Brightness is surface temperature, not visible colour.</span></label>
-    <label class="layer sub"><input type="checkbox" id="l-ctxg" checked>
+    <label class="layer sub"><input type="checkbox" id="l-ctxg">
       <span class="name">CTX ~5 m, global<span class="badge b-src">SOURCE</span><span class="badge b-3p">THIRD-PARTY HOST</span></span>
-      <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Shown raw (greyscale, as recorded) unless "Colourise CTX with Viking" is on. Limited to 70° S–70° N (the polar mosaic is a seasonal patchwork); coverage gaps are filled with greyscale Viking.</span></label>
+      <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Optional, off by default: mixing its tiles with Viking can look patchy in tilted views. Colourised with Viking unless "Colourise CTX with Viking" is off; limited to 70° S–70° N.</span></label>
     <label class="layer"><input type="checkbox" id="l-elev">
       <span class="name">Elevation + hillshade<span class="badge b-der">DERIVED</span></span>
       <span class="meta">Colour from MOLA elevation, shaded by a hillshade from the same DEM.</span></label>
@@ -274,7 +274,7 @@
       <span class="meta" id="ez-meta">NASA's candidate human landing sites (2015 workshop): 38 cyan markers plus Jezero. Click one for details, or pick it under View → Site.</span></label>
     <label class="layer sub" id="row-ez-img"><input type="checkbox" id="l-ez-img" checked>
       <span class="name">Zone CTX images (~80 m)<span class="badge b-src">SOURCE</span></span>
-      <span class="meta">USGS CTX mosaic of each zone (NASA MRO CTX), reduced to ~80 m/px. Loads when you're within ~2,500 km. Under the 5 m CTX when zoomed in.</span></label>
+      <span class="meta">USGS CTX mosaic of the selected zone (NASA MRO CTX), reduced to ~80 m/px, ~4× sharper than Viking. Coloured with Viking when "Colourise CTX with Viking" is on. Loads for the zone you select.</span></label>
     <label class="layer" id="row-names"><input type="checkbox" id="l-names" checked>
       <span class="name">Place names (IAU)<span class="badge b-ovl">OVERLAY</span></span>
       <span class="meta" id="names-meta">Official names from the IAU/USGS Gazetteer of Planetary Nomenclature. Larger features show from farther away. Click a name for details.</span></label>
@@ -803,9 +803,10 @@ class CtxProvider {
     return done.then(b => b || emptyTile()).finally(() => { ctxInFlight--; });
   }
 }
+// Drawn at every zoom level: if CTX only appeared from some level on, tilted views would mix tiles made
+// two different ways (plain Viking far away, Viking + CTX near) and show each tile edge as a patch.
 const makeCtxLayer = mode => {
   const layer = new C.ImageryLayer(new CtxProvider(mode), { rectangle: ctxLatRect });
-  layer.minimumTerrainLevel = 6;
   viewer.imageryLayers.add(layer);
   return layer;
 };
@@ -968,7 +969,7 @@ function applyCtxGlobal() {
   ctxColourGlobalLayer.show = on && colour;
   ctxGlobalLayer.show = on && !colour;
 }
-$('l-ctxg').onchange = applyCtxGlobal;
+$('l-ctxg').onchange = () => { applyCtxGlobal(); updateEzImagery(); };
 $('l-ctx-colour').addEventListener('change', applyCtxGlobal);
 applyCtxGlobal();
 bind('l-elev', on => { elevLayer.show = on; });
@@ -1030,7 +1031,7 @@ $('site-dl').innerHTML = `
 // here: it has its own, more detailed data. Markers and labels are primitives so the de-clutter can
 // manage them; each site's ~80 m texture is only added while the camera is within EZ_NEAR.
 let ezSites = [];
-try { const r = await fetch('data/sites/sites.json'); if (r.ok) ezSites = (await r.json()).filter(s => s.id !== 'jezero'); } catch (e) {}
+try { const r = await fetch('data/sites/sites.json', { cache: 'no-cache' }); if (r.ok) ezSites = (await r.json()).filter(s => s.id !== 'jezero'); } catch (e) {}
 const ezLabels = scene.primitives.add(new C.LabelCollection({ scene }));
 const ezPoints = scene.primitives.add(new C.PointPrimitiveCollection());
 const EZ_COLOR = C.Color.fromCssColorString('#5fe0ff');
@@ -1060,25 +1061,34 @@ if (!ezSites.length) {
 // Textures: add near the camera, drop far away (hysteresis), below the 5 m CTX layer
 const EZ_NEAR = 2.5e6, EZ_FAR = 4e6;
 async function updateEzImagery() {
-  const on = $('l-ez-img').checked;
+  // The zone textures sit under the global CTX, which covers every zoom level, so only load them when the
+  // global CTX is off; and only the selected zone's (several ~3,000 px textures at once stalled the page)
+  const on = $('l-ez-img').checked && !$('l-ctxg').checked;
   for (const s of ezSites) {
+    if (s !== shownEz && !s.layer) continue;
     const d = C.Cartesian3.distance(camera.positionWC, C.Cartesian3.fromDegrees(s.lon, s.lat, 0, ell));
     if (on && d < EZ_NEAR && !s.layer && !s.loading) {
       s.loading = true;
       try {
         const qx = (s.e - s.w) / s.px[0], qy = (s.n - s.s) / s.px[1];   // the texture has a 1 px transparent border
-        const prov = await C.SingleTileImageryProvider.fromUrl(`data/${s.file}`, {
+        // Colour version (colourise-ez-sites.sh) when colourising is on and it exists; else raw grey CTX
+        const colour = $('l-ctx-colour').checked && s.file_colour;
+        s.layerColour = !!colour;
+        const prov = await C.SingleTileImageryProvider.fromUrl(`data/${colour || s.file}`, {
           rectangle: C.Rectangle.fromDegrees(s.w - qx, s.s - qy, s.e + qx, s.n + qy), ellipsoid: ell,
           credit: 'Exploration Zone CTX mosaics: NASA/JPL/MSSS, USGS Astrogeology' });
         s.layer = new C.ImageryLayer(prov);
         viewer.imageryLayers.add(s.layer, viewer.imageryLayers.indexOf(ctxGlobalLayer));
       } catch (e) { s.failed = true; } finally { s.loading = false; }
-    } else if (s.layer && (!on || d > EZ_FAR)) {
+    } else if (s.layer && (!on || d > EZ_FAR || s !== shownEz ||
+                           s.layerColour !== !!($('l-ctx-colour').checked && s.file_colour))) {
       viewer.imageryLayers.remove(s.layer, true); s.layer = null;
     }
   }
 }
 $('l-ez-img').onchange = updateEzImagery;
+// Switching colour/grey swaps the zone texture: drop it, then load the other version
+$('l-ctx-colour').addEventListener('change', () => updateEzImagery().then(updateEzImagery));
 $('l-ez').onchange = () => { ezPoints.show = $('l-ez').checked; if (!$('l-ez').checked) ezBoxEnt.show = false; declutter(true); };
 let shownEz = null;
 function showEz(id) {
@@ -1102,6 +1112,7 @@ function showEz(id) {
   $('ez').hidden = false;
   ezBoxEnt.polyline.positions = C.Cartesian3.fromDegreesArray([s.w, s.s, s.e, s.s, s.e, s.n, s.w, s.n, s.w, s.s], ell);
   ezBoxEnt.show = $('l-ez').checked;
+  updateEzImagery();
 }
 function flyToEz(s) {
   stopTour(); stopOrbit(); showEz(s.id);
