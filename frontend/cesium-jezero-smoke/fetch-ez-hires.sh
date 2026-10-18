@@ -94,7 +94,13 @@ def hires(site):
     filled = np.where(valid, ctx, ctx[valid].mean() if valid.any() else 128)
     low = resize(resize(filled, (max(1, round(vw)), max(1, round(vh)))), (ww, wh))
     rgb = np.clip(vik * np.clip((filled + 4) / (low + 4), 0.3, 2.5)[..., None], 0, 255).astype(np.uint8)
-    alpha = np.where(valid, 255, 0).astype(np.uint8)
+    # Fade out over the outer ~2 km so the sharper patch blends into the 40 m layer instead of ending in a hard edge
+    F = 400
+    ramp_x = np.clip(np.minimum(np.arange(ww), ww - 1 - np.arange(ww)) / F, 0, 1)
+    ramp_y = np.clip(np.minimum(np.arange(wh), wh - 1 - np.arange(wh)) / F, 0, 1)
+    fade = np.minimum(ramp_y[:, None], ramp_x[None, :])
+    fade = fade * fade * (3 - 2 * fade)                                  # smoothstep
+    alpha = np.where(valid, np.round(255 * fade), 0).astype(np.uint8)
     quads, hy, hx = [], wh // 2, ww // 2
     for r, (ya, yb) in enumerate(((0, hy), (hy, wh))):
         for c, (xa, xb) in enumerate(((0, hx), (hx, ww))):
