@@ -16,6 +16,7 @@ sh frontend/cesium-jezero-smoke/fetch-names.sh         # IAU place names, a few 
 sh frontend/cesium-jezero-smoke/fetch-ctx-dtm.sh       # Jezero 20 m CTX relief, 9.7 MB
 sh frontend/cesium-jezero-smoke/fetch-ez-sites.sh      # 39 Exploration Zone CTX images, ~60 MB, ~2 min
 sh frontend/cesium-jezero-smoke/colourise-ez-sites.sh  # colour versions from Viking, ~50 MB, ~3 min
+sh frontend/cesium-jezero-smoke/fetch-ez-detail.sh     # ~40 m colour imagery for all zones, ~180 MB, ~8 min
 ```
 
 Then serve the **repo root** (the page reads `../../poc-qgis/`) and open the page in a visible tab:
@@ -103,6 +104,18 @@ where `ctx_coarse` is the same spot in the CTX tile three levels up, so near til
 Viking drawn farther away and neighbouring tiles agree. CTX stops at 70° S/N (the polar mosaic is a seasonal patchwork that fans out on the
 lat/lon grid) and fades out per pixel row over the last 4°, so there's no hard edge against Viking.
 THEMIS stays optional, off by default.
+
+**Every site, like Jezero:** selecting a zone (View → Site, or its marker) gives it
+- a **details card** computed from our data: area, latitude band, distance to Jezero, MOLA elevation at
+  the centre, range, relief, mean and mean slope over 41 × 41 samples, and every IAU-named feature
+  inside the zone with counts by type and the largest ones;
+- **463 m terrain ready on arrival:** the whole zone's MOLA cells are loaded on selection (~1 min for a
+  5 × 5° zone), and the card's statistics are recomputed from them;
+- a **100 km exploration-range ring** around its centre (yellow), with the dashed footprint;
+- a **guided tour**, "Explore <site>": overview, centre, lowest and highest sampled points, and the
+  footprint, with captions from the zone's real numbers and nearest IAU names;
+- **~40 m colour imagery** (`fetch-ez-detail.sh`: each mosaic's ~6,000 px overview level, coloured
+  with Viking, split into 4 quadrants loaded one at a time), falling back to ~80 m.
 
 ## Source vs derived
 

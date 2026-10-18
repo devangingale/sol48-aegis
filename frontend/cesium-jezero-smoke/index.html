@@ -1063,59 +1063,150 @@ if (!ezSites.length) {
 }
 // Textures: add near the camera, drop far away (hysteresis), below the 5 m CTX layer
 const EZ_NEAR = 2.5e6, EZ_FAR = 4e6;
+// What the selected zone should show: ~40 m colour quadrants (fetch-ez-detail.sh) when colourising is on,
+// else ~80 m colour (colourise-ez-sites.sh), else ~80 m raw grey CTX
+function ezWanted(s) {
+  const colour = $('l-ctx-colour').checked;
+  if (colour && s.detail) return { key: 'detail', parts: s.detail.quads };
+  const file = colour && s.file_colour ? s.file_colour : s.file;
+  return { key: file, parts: [{ file, w: s.w, e: s.e, s: s.s, n: s.n, px: s.px }] };
+}
+function dropEzLayers(s) { for (const l of s.layers || []) viewer.imageryLayers.remove(l, true); s.layers = null; s.layerKey = null; }
 async function updateEzImagery() {
   // The zone textures sit under the global CTX, which covers every zoom level, so only load them when the
-  // global CTX is off; and only the selected zone's (several ~3,000 px textures at once stalled the page)
+  // global CTX is off; and only the selected zone's, one part at a time (big textures at once stall the page)
   const on = $('l-ez-img').checked && !$('l-ctxg').checked;
   for (const s of ezSites) {
-    if (s !== shownEz && !s.layer) continue;
+    if (s !== shownEz && !s.layers) continue;
     const d = C.Cartesian3.distance(camera.positionWC, C.Cartesian3.fromDegrees(s.lon, s.lat, 0, ell));
-    if (on && d < EZ_NEAR && !s.layer && !s.loading) {
+    const want = ezWanted(s);
+    if (s.layers && (!on || d > EZ_FAR || s !== shownEz || s.layerKey !== want.key)) dropEzLayers(s);
+    if (on && s === shownEz && d < EZ_NEAR && !s.layers && !s.loading) {
       s.loading = true;
+      s.layers = []; s.layerKey = want.key;
       try {
-        const qx = (s.e - s.w) / s.px[0], qy = (s.n - s.s) / s.px[1];   // the texture has a 1 px transparent border
-        // Colour version (colourise-ez-sites.sh) when colourising is on and it exists; else raw grey CTX
-        const colour = $('l-ctx-colour').checked && s.file_colour;
-        s.layerColour = !!colour;
-        const prov = await C.SingleTileImageryProvider.fromUrl(`data/${colour || s.file}`, {
-          rectangle: C.Rectangle.fromDegrees(s.w - qx, s.s - qy, s.e + qx, s.n + qy), ellipsoid: ell,
-          credit: 'Exploration Zone CTX mosaics: NASA/JPL/MSSS, USGS Astrogeology' });
-        s.layer = new C.ImageryLayer(prov);
-        viewer.imageryLayers.add(s.layer, viewer.imageryLayers.indexOf(ctxGlobalLayer));
+        for (const part of want.parts) {
+          if (s.layerKey !== want.key || s !== shownEz) break;           // superseded while loading
+          const qx = (part.e - part.w) / part.px[0], qy = (part.n - part.s) / part.px[1];   // 1 px transparent border
+          const prov = await C.SingleTileImageryProvider.fromUrl(`data/${part.file}`, {
+            rectangle: C.Rectangle.fromDegrees(part.w - qx, part.s - qy, part.e + qx, part.n + qy), ellipsoid: ell,
+            credit: 'Exploration Zone CTX mosaics: NASA/JPL/MSSS, USGS Astrogeology' });
+          const layer = new C.ImageryLayer(prov);
+          viewer.imageryLayers.add(layer, viewer.imageryLayers.indexOf(ctxGlobalLayer));
+          s.layers.push(layer);
+          await new Promise(r => setTimeout(r, 250));                     // spread the texture uploads out
+        }
       } catch (e) { s.failed = true; } finally { s.loading = false; }
-    } else if (s.layer && (!on || d > EZ_FAR || s !== shownEz ||
-                           s.layerColour !== !!($('l-ctx-colour').checked && s.file_colour))) {
-      viewer.imageryLayers.remove(s.layer, true); s.layer = null;
     }
   }
 }
 $('l-ez-img').onchange = updateEzImagery;
 // Switching colour/grey swaps the zone texture: drop it, then load the other version
 $('l-ctx-colour').addEventListener('change', () => updateEzImagery().then(updateEzImagery));
-$('l-ez').onchange = () => { ezPoints.show = $('l-ez').checked; if (!$('l-ez').checked) ezBoxEnt.show = false; declutter(true); };
+$('l-ez').onchange = () => { ezPoints.show = $('l-ez').checked; if (!$('l-ez').checked) { ezBoxEnt.show = false; ezRingEnt.show = false; } declutter(true); };
 let shownEz = null;
-function showEz(id) {
+// 100 km exploration-zone ring around the selected zone's centre, like Jezero's
+const ezRingEnt = viewer.entities.add({ show: false, polyline: { positions: [], width: 2,
+  material: C.Color.fromCssColorString('#ffd400'), clampToGround: true } });
+function ringAround(lon, lat, km) {
+  const pts = [], la = C.Math.toRadians(lat), lo = C.Math.toRadians(lon), ang = km * 1000 / R_MARS;
+  for (let b = 0; b <= 360; b += 3) {
+    const br = C.Math.toRadians(b);
+    const la2 = Math.asin(Math.sin(la) * Math.cos(ang) + Math.cos(la) * Math.sin(ang) * Math.cos(br));
+    const lo2 = lo + Math.atan2(Math.sin(br) * Math.sin(ang) * Math.cos(la), Math.cos(ang) - Math.sin(la) * Math.sin(la2));
+    pts.push(C.Math.toDegrees(lo2), C.Math.toDegrees(la2));
+  }
+  return C.Cartesian3.fromDegreesArray(pts, ell);
+}
+// Zone statistics from the finest elevation loaded (463 m cells if preloaded, else the ~7 km global grid)
+function zoneStats(s) {
+  const n = 41;
+  let lo = { z: Infinity }, hi = { z: -Infinity }, sum = 0, cnt = 0, slopeSum = 0, slopeN = 0;
+  const grid = [];
+  for (let r = 0; r < n; r++) {
+    const row = [], lat = s.n - (s.n - s.s) * r / (n - 1);
+    for (let c = 0; c < n; c++) {
+      const lon = s.w + (s.e - s.w) * c / (n - 1), z = height(lon, lat);
+      row.push(z); sum += z; cnt++;
+      if (z < lo.z) lo = { z, lon, lat }; if (z > hi.z) hi = { z, lon, lat };
+    }
+    grid.push(row);
+  }
+  const dx = R_MARS * C.Math.toRadians((s.e - s.w) / (n - 1)) * Math.cos(C.Math.toRadians(s.lat)), dy = R_MARS * C.Math.toRadians((s.n - s.s) / (n - 1));
+  for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) {
+    const gx = (grid[r][c + 1] - grid[r][c - 1]) / (2 * dx), gy = (grid[r - 1][c] - grid[r + 1][c]) / (2 * dy);
+    slopeSum += Math.atan(Math.hypot(gx, gy)) * 180 / Math.PI; slopeN++;
+  }
+  const inside = names.filter(f => f.lon >= s.w && f.lon <= s.e && f.lat >= s.s && f.lat <= s.n);
+  const types = {};
+  for (const f of inside) types[f.t] = (types[f.t] || 0) + 1;
+  let full = 0;
+  for (let a = Math.floor(s.w); a <= Math.floor(s.e); a++) for (let b = Math.floor(s.s); b <= Math.floor(s.n); b++) if (cells.has(cellKey(a, b))) full++;
+  const total = (Math.floor(s.e) - Math.floor(s.w) + 1) * (Math.floor(s.n) - Math.floor(s.s) + 1);
+  return { lo, hi, mean: sum / cnt, slope: slopeSum / slopeN, spacingKm: Math.max(dx, dy) / 1000, inside, types,
+           res: full === total ? '463 m MOLA (preloaded)' : `MOLA ~${globalKm.toFixed(1)} km grid${full ? ' (463 m still loading)' : ''}` };
+}
+function latBand(lat) { const a = Math.abs(lat); return a < 30 ? 'Equatorial (<30°)' : a < 60 ? 'Mid-latitude (30–60°)' : 'High-latitude (>60°)'; }
+// Pre-load 463 m MOLA for the whole zone on selection, so its terrain is sharp when you arrive
+async function preloadZone(s) {
+  if (!detailOn || !$('l-terrain').checked || Math.abs(s.s) > 84 || Math.abs(s.n) > 84) return;
+  const i0 = Math.floor(s.w), j0 = Math.floor(s.s), nx = Math.floor(s.e) - i0 + 1, ny = Math.floor(s.n) - j0 + 1;
+  let missing = 0;
+  for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) if (!cells.has(cellKey(i0 + a, j0 + b))) missing++;
+  if (!missing) return;
+  while (detailBusy) await new Promise(r => setTimeout(r, 500));
+  detailBusy = true;
+  try {
+    toast(`Loading 463 m MOLA terrain for ${s.name} (${nx} × ${ny}°)…`);
+    const t0 = performance.now();
+    const added = await loadCells(i0, j0, nx, ny);
+    if (added) refreshTerrain(true);
+    toast(`Sharper terrain ready for ${s.name} (${((performance.now() - t0) / 1000).toFixed(0)} s)`, 3500);
+    if (shownEz === s) showEz(s.id, true);                                // refresh the card's statistics
+  } catch (e) { toast(`Couldn't load sharper terrain for ${s.name} (${e.message}).`, 6000); }
+  finally { detailBusy = false; }
+}
+function showEz(id, statsOnly) {
   const s = ezSites.find(x => x.id === id);
   if (!s) return;
   shownEz = s;
   const kmW = R_MARS * C.Math.toRadians(s.e - s.w) * Math.cos(C.Math.toRadians(s.lat)) / 1000, kmH = R_MARS * C.Math.toRadians(s.n - s.s) / 1000;
   const cell = detailOn && cellAt(s.lon, s.lat), z = height(s.lon, s.lat);
+  const st = zoneStats(s);
+  const typeList = Object.entries(st.types).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(', ');
+  const biggest = st.inside.slice(0, 6).map(f => `${f.n.replace(/</g, '&lt;')} (${f.t.toLowerCase()}${f.d ? ', ' + Math.round(f.d) + ' km' : ''})`).join('<br>');
   $('ez-name').textContent = s.name;
   $('ez-dl').innerHTML = `
     <dt>Centre</dt><dd>${fmtLat(s.lat)}<br>${fmtLon(s.lon)}</dd>
     <dt>Extent</dt><dd>${fmtLon(s.w).replace(/\.\d+/, m => m.slice(0, 3))} – ${fmtLon(s.e).replace(/\.\d+/, m => m.slice(0, 3))}<br>${
       fmtLat(s.s).replace(/\.\d+/, m => m.slice(0, 3))} – ${fmtLat(s.n).replace(/\.\d+/, m => m.slice(0, 3))}<small>≈${kmW.toFixed(0)} × ${kmH.toFixed(0)} km</small></dd>
-    <dt>Elevation ${badge('src', 'MOLA')}</dt><dd>${fmtM(z)}<small>At the centre, ${cell ? '463 m MOLA (loaded on demand)' : `MOLA ~${globalKm.toFixed(1)} km grid (fly closer for 463 m)`}</small></dd>
+    <dt>Area</dt><dd>≈${Math.round(kmW * kmH * s.coverage).toLocaleString('en-US')} km²<small>Imaged part of the bounding box</small></dd>
+    <dt>Latitude band</dt><dd style="font-family:inherit">${latBand(s.lat)}</dd>
+    <dt>From Jezero</dt><dd>${Math.round(gcKm(SITE.lon, SITE.lat, s.lon, s.lat)).toLocaleString('en-US')} km<small>Great-circle distance</small></dd>
+    <div class="kicker">Terrain ${badge('src', 'MOLA')}</div>
+    <dt>At the centre</dt><dd>${fmtM(z)}</dd>
+    <dt>Range</dt><dd>${fmtM(st.lo.z)} to ${fmtM(st.hi.z)}<small>Relief ${fmtM(st.hi.z - st.lo.z)} · mean ${fmtM(st.mean)}</small></dd>
+    <dt>Mean slope ${badge('der', 'DERIVED')}</dt><dd>${st.slope.toFixed(1)}°<small>Over ~${st.spacingKm.toFixed(0)} km steps; local slopes are steeper</small></dd>
+    <dt>Source</dt><dd style="font-family:inherit">${st.res}<small>41 × 41 samples across the zone</small></dd>
+    <div class="kicker">Named features (IAU)</div>
+    <dt>Inside the zone</dt><dd style="font-family:inherit">${st.inside.length ? `${st.inside.length}: ${typeList}` : 'None named'}</dd>
+    ${st.inside.length ? `<dt>Largest</dt><dd style="font-family:inherit">${biggest}</dd>` : ''}
     <div class="kicker">Imagery</div>
     <dt>CTX mosaic</dt><dd>~${s.native_m.toFixed(0)} m/px<small>USGS block-adjusted mosaic of NASA MRO CTX images</small></dd>
-    <dt>Shown here</dt><dd>~${s.tex_m.toFixed(0)} m/px<small>${s.px[0]} × ${s.px[1]} px reduced level; the 5 m global CTX takes over when zoomed in</small></dd>
+    <dt>Shown here</dt><dd>~${(s.detail && $('l-ctx-colour').checked ? s.detail.tex_m : s.tex_m).toFixed(0)} m/px<small>${
+      s.detail && $('l-ctx-colour').checked ? `${s.detail.px[0]} × ${s.detail.px[1]} px, in 4 parts, coloured with Viking` : `${s.px[0]} × ${s.px[1]} px reduced level`}</small></dd>
     <dt>Coverage</dt><dd>${Math.round(s.coverage * 100)}%<small>Of the zone's bounding box</small></dd>
     ${nearestNames(s.lon, s.lat)}`;
   $('ez-link').href = s.source;
   $('ez').hidden = false;
   ezBoxEnt.polyline.positions = C.Cartesian3.fromDegreesArray([s.w, s.s, s.e, s.s, s.e, s.n, s.w, s.n, s.w, s.s], ell);
   ezBoxEnt.show = $('l-ez').checked;
+  ezRingEnt.polyline.positions = ringAround(s.lon, s.lat, 100);
+  ezRingEnt.show = $('l-ez').checked && $('l-zone').checked;
+  $('explore').textContent = tour.on ? '■ Stop Guided Tour' : `▶ Explore ${s.name} (Guided Tour)`;
+  if (statsOnly) return;
   updateEzImagery();
+  preloadZone(s);
 }
 function flyToEz(s) {
   showEz(s.id);
@@ -1126,7 +1217,11 @@ function flyToEz(s) {
 $('ez-fly').onclick = () => shownEz && flyToEz(shownEz);
 $('sitesel').onchange = e => {
   const id = e.target.value;
-  if (id === 'jezero') { $('ez').hidden = true; ezBoxEnt.show = false; $('camsel').value = 'overview'; siteView('overview'); }
+  if (id === 'jezero') {
+    $('ez').hidden = true; ezBoxEnt.show = false; ezRingEnt.show = false; shownEz = null; updateEzImagery();
+    $('explore').textContent = '▶ Explore Jezero (Guided Tour)';
+    $('camsel').value = 'overview'; siteView('overview');
+  }
   else flyToEz(ezSites.find(s => s.id === id));
 };
 
@@ -1669,7 +1764,7 @@ $('feat-fly').onclick = () => {
 };
 
 // ---------- Explore Jezero ----------
-const STEPS = [
+const JEZERO_STEPS = [
   { title: 'Jezero crater in context', aim: { lon: 77.6, lat: 18.4, range: 110000, heading: 0, pitch: -35 },
     layers: { 'l-elev': true },
     text: `An impact crater 47.5 km across (IAU gazetteer) on the western edge of Isidis Planitia. Relief comes from the MOLA
@@ -1693,6 +1788,26 @@ const STEPS = [
 ];
 const DWELL = 7000;
 const tour = { on: false, i: 0, playing: true, timer: 0, saved: null, token: 0 };
+// Tour steps for a zone, generated from its own terrain and names
+function zoneSteps(s) {
+  const st = zoneStats(s);
+  const km = Math.max((s.e - s.w) * Math.cos(C.Math.toRadians(s.lat)), s.n - s.s) * Math.PI / 180 * R_MARS / 1000;
+  const near = (lon, lat) => { let best = null, bd = Infinity; for (const f of names) { const d = gcKm(lon, lat, f.lon, f.lat); if (d < bd) { bd = d; best = f; } } return best ? `${best.n} (${best.t.toLowerCase()}), ${Math.round(bd)} km away` : 'no named feature nearby'; };
+  return [
+    { title: `${s.name}: overview`, aim: { lon: s.lon, lat: s.lat, range: km * 1600, heading: 0, pitch: -40 },
+      text: `A NASA candidate human Exploration Zone, about ${Math.round(km)} km across, centred at ${fmtLat(s.lat)}, ${fmtLon(s.lon)}.
+             MOLA elevations here run from ${fmtM(st.lo.z)} to ${fmtM(st.hi.z)}. ${st.inside.length} IAU-named features lie inside.` },
+    { title: 'Zone centre', aim: { lon: s.lon, lat: s.lat, range: km * 400, heading: 30, pitch: -45 },
+      text: `The centre sits at ${fmtM(height(s.lon, s.lat))}. Nearest named feature: ${near(s.lon, s.lat)}.` },
+    { title: 'Lowest point sampled', aim: { lon: st.lo.lon, lat: st.lo.lat, range: km * 300, heading: 0, pitch: -35 },
+      text: `${fmtM(st.lo.z)} at ${fmtLat(st.lo.lat)}, ${fmtLon(st.lo.lon)} (41 × 41 MOLA samples across the zone). Nearest named feature: ${near(st.lo.lon, st.lo.lat)}.` },
+    { title: 'Highest point sampled', aim: { lon: st.hi.lon, lat: st.hi.lat, range: km * 300, heading: 180, pitch: -35 },
+      text: `${fmtM(st.hi.z)} at ${fmtLat(st.hi.lat)}, ${fmtLon(st.hi.lon)}: ${fmtM(st.hi.z - st.lo.z)} above the lowest point. Nearest named feature: ${near(st.hi.lon, st.hi.lat)}.` },
+    { title: 'Footprint and exploration range', aim: { lon: s.lon, lat: s.lat, range: km * 2200, heading: 0, pitch: -90 },
+      text: `Dashed cyan: the zone's imaged footprint. Yellow: a 100 km radius around its centre, the exploration range used for Jezero.` },
+  ];
+}
+let STEPS = JEZERO_STEPS;
 $('t-dots').innerHTML = STEPS.map(() => '<i></i>').join('');
 
 async function showStep(i) {
@@ -1713,6 +1828,8 @@ async function showStep(i) {
 function startTour() {
   if (tour.on) return;
   stopOrbit();
+  STEPS = shownEz ? zoneSteps(shownEz) : JEZERO_STEPS;
+  $('t-dots').innerHTML = STEPS.map(() => '<i></i>').join('');
   $('hint').hidden = true;
   tour.on = true; tour.playing = true;
   tour.saved = ['l-terrain', 'l-viking', 'l-themis', 'l-ctxg', 'l-elev', 'l-ctx', 'l-ctx-colour', 'l-cov', 'l-zone'].map(id => [id, $(id).checked]);
@@ -1730,7 +1847,7 @@ function stopTour() {
   for (const [id, on] of tour.saved) setLayer(id, on);
   syncMapType();
   $('tour').hidden = true;
-  $('explore').textContent = '▶ Explore Jezero (Guided Tour)';
+  $('explore').textContent = `▶ Explore ${shownEz ? shownEz.name : 'Jezero'} (Guided Tour)`;
 }
 $('explore').onclick = () => tour.on ? stopTour() : startTour();
 $('t-exit').onclick = stopTour;
