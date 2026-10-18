@@ -689,8 +689,11 @@ const ESRI_CTX = 'https://astro.arcgis.com/arcgis/rest/services/OnMars/CTX/MapSe
 // only renders. Two modes, one layer each:
 //   raw:    CTX pixels unchanged (greyscale, as recorded); coverage gaps filled with greyscale Viking,
 //           brightness-matched to CTX (Viking mean ~96 vs CTX ~130, so x1.35)
-//   colour: DERIVED, out = viking_hue * ctx * GAIN * sqrt(viking_brightness / VIKING_MEAN); gaps show
-//           Viking colour. Hue from Viking; brightness and 5 m detail from CTX (gain from 10 sites).
+//   colour: DERIVED, out = viking_colour * (ctx / ctx_coarse), where ctx_coarse is the same place in the
+//           CTX tile three levels up, upsampled. Colour AND large-scale brightness come from Viking, so
+//           near tiles match the plain Viking drawn farther away; CTX adds only the detail finer than
+//           8 of its pixels. The coarse tile is continuous across tiles, so neighbouring tiles agree.
+//           Gaps show Viking colour.
 // Near the poles the CTX mosaic is a patchwork of strips from different seasons that fan out on the
 // lat/lon grid, so CTX ends at CTX_LAT, fading out over the last CTX_FADE degrees per pixel row so there
 // is no hard edge against the Viking colour beyond.
@@ -702,17 +705,19 @@ const VIKING_MEAN = 96, GAIN = 0.74, VIKING_GREY_GAIN = 1.35;
 const CTX_WORKER_SRC = `
 const VIKING_MEAN = ${VIKING_MEAN}, GAIN = ${GAIN}, VIKING_GREY_GAIN = ${VIKING_GREY_GAIN};
 const CTX_LAT = ${CTX_LAT}, CTX_FADE = ${CTX_FADE};
-const vik = new Map();
+const vik = new Map(), coarse = new Map();
 const bmp = url => fetch(url).then(r => r.ok ? r.blob() : Promise.reject(r.status)).then(b => createImageBitmap(b));
-function vikingTile(url) {
-  if (!vik.has(url)) { vik.set(url, bmp(url).catch(() => null)); if (vik.size > 300) vik.delete(vik.keys().next().value); }
-  return vik.get(url);
+function cached(map, url) {
+  if (!map.has(url)) { map.set(url, bmp(url).catch(() => null)); if (map.size > 300) map.delete(map.keys().next().value); }
+  return map.get(url);
 }
+const vikingTile = url => cached(vik, url);
 const send = (id, b) => postMessage({ id, bmp: b }, b ? [b] : []);
-onmessage = async ({ data: { id, mode, ctxUrl, vikUrl, sx, sy, sw, north, south } }) => {
+onmessage = async ({ data: { id, mode, ctxUrl, vikUrl, sx, sy, sw, north, south, coarseUrl, cx, cy, cw } }) => {
   try {
     // A few Esri tiles are truncated on the server and won't decode: those use Viking alone
-    const [c, v] = await Promise.all([bmp(ctxUrl).catch(() => null), vikingTile(vikUrl)]);
+    const [c, v, cc] = await Promise.all([bmp(ctxUrl).catch(() => null), vikingTile(vikUrl),
+                                          mode === 'colour' && coarseUrl ? cached(coarse, coarseUrl) : null]);
     if (!c && !v) return send(id, null);
     const cv = new OffscreenCanvas(512, 512), g = cv.getContext('2d', { willReadFrequently: true });
     let vd = null, cd = null;
@@ -720,6 +725,13 @@ onmessage = async ({ data: { id, mode, ctxUrl, vikUrl, sx, sy, sw, north, south 
       g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
       g.drawImage(v, sx, sy, sw, sw, 0, 0, 512, 512);
       vd = g.getImageData(0, 0, 512, 512).data;
+      g.clearRect(0, 0, 512, 512);
+    }
+    let pd = null;
+    if (cc) {
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.drawImage(cc, cx, cy, cw, cw, 0, 0, 512, 512);
+      pd = g.getImageData(0, 0, 512, 512).data;
       g.clearRect(0, 0, 512, 512);
     }
     if (c) { g.drawImage(c, 0, 0, 512, 512); cd = g.getImageData(0, 0, 512, 512).data; }
@@ -733,8 +745,9 @@ onmessage = async ({ data: { id, mode, ctxUrl, vikUrl, sx, sy, sw, north, south 
         let r, gg, b, a;
         if (mode === 'colour' && vd) {
           if (ca > 0) {
-            const vi = (vd[i] + vd[i + 1] + vd[i + 2]) / 3 + 1;
-            const k = cd[i] * GAIN * Math.sqrt(vi / VIKING_MEAN) / vi;
+            let k;
+            if (pd && pd[i + 3] > 0) k = Math.min(Math.max((cd[i] + 4) / (pd[i] + 4), 0.3), 2.5);   // detail ratio
+            else { const vi = (vd[i] + vd[i + 1] + vd[i + 2]) / 3 + 1; k = cd[i] * GAIN * Math.sqrt(vi / VIKING_MEAN) / vi; }
             r = vd[i] * k; gg = vd[i + 1] * k; b = vd[i + 2] * k;
           } else { r = vd[i]; gg = vd[i + 1]; b = vd[i + 2]; }
           a = 255;
@@ -783,6 +796,9 @@ class CtxProvider {
       vikUrl: `${TREK_VIKING}/${vz}/${y >> d}/${x >> d}.jpg`,
       sx: (x - ((x >> d) << d)) * sw, sy: (y - ((y >> d) << d)) * sw, sw,
       north: 90 - y * span, south: 90 - (y + 1) * span,
+      // The CTX tile three levels up covering this one, for the detail ratio (colour mode)
+      ...(level >= 3 ? { coarseUrl: ESRI_CTX.replace('{z}', level - 3).replace('{y}', y >> 3).replace('{x}', x >> 3),
+                         cx: (x & 7) * 64, cy: (y & 7) * 64, cw: 64 } : {}),
     });
     return done.then(b => b || emptyTile()).finally(() => { ctxInFlight--; });
   }

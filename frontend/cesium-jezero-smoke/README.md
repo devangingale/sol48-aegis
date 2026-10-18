@@ -87,8 +87,10 @@ on by default because Cesium draws near ground with finer tiles than far ground:
 the near tiles were grey and the far ones colour, split by a hard tile edge in any tilted view.
 
 **How global CTX is drawn:** every tile is composed in a Web Worker. Raw mode keeps CTX pixels
-unchanged and fills coverage gaps with greyscale Viking (×1.35 to match CTX); colour mode applies
-Viking's hue. CTX stops at 70° S/N (the polar mosaic is a seasonal patchwork that fans out on the
+unchanged and fills coverage gaps with greyscale Viking (×1.35 to match CTX). Colour mode takes colour
+and large-scale brightness from Viking and only fine detail from CTX: `viking × (ctx / ctx_coarse)`,
+where `ctx_coarse` is the same spot in the CTX tile three levels up, so near tiles match the plain
+Viking drawn farther away and neighbouring tiles agree. CTX stops at 70° S/N (the polar mosaic is a seasonal patchwork that fans out on the
 lat/lon grid) and fades out per pixel row over the last 4°, so there's no hard edge against Viking.
 THEMIS stays optional, off by default.
 
