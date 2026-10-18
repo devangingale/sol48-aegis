@@ -79,7 +79,8 @@
   .layer input { width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--blue); cursor: pointer; }
   .layer .name { font-size: 16px; color: var(--ink); }
   .layer .meta { grid-column: 2; color: var(--muted); font-size: 12px; }
-  .layer.disabled { opacity: .5; cursor: default; }
+  .layer.disabled, .row.disabled { opacity: .5; cursor: default; }
+  .row.sub { padding-left: 34px; }
   .layer.sub { margin-left: 26px; padding-top: 2px; }
   .layer.sub .name { font-size: 14px; }
   .badge { display: inline-block; font: 700 9.5px/1 var(--mono); letter-spacing: .05em; padding: 3px 5px;
@@ -258,8 +259,17 @@
       <span class="name">CTX ~5 m, global<span class="badge b-src">SOURCE</span><span class="badge b-3p">THIRD-PARTY HOST</span></span>
       <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Optional, off by default: mixing its tiles with Viking can look patchy in tilted views. Colourised with Viking unless "Colourise CTX with Viking" is off; limited to 70° S–70° N.</span></label>
     <label class="layer"><input type="checkbox" id="l-elev">
-      <span class="name">Elevation + hillshade<span class="badge b-der">DERIVED</span></span>
-      <span class="meta">Colour from MOLA elevation, shaded by a hillshade from the same DEM.</span></label>
+      <span class="name">Elevation colour<span class="badge b-der">DERIVED</span></span>
+      <span class="meta">Colour gradient from MOLA elevation over the whole planet (the same heights as the terrain), drawn over the imagery so its detail shows through. Jezero's 1° box adds a hillshade.</span></label>
+    <div class="row sub" id="row-tint"><span class="lbl" style="width:auto">Range:</span>
+      <select id="tint-range" aria-label="Elevation colour range" style="flex:1">
+        <option value="view" selected>This view (auto-stretch)</option>
+        <option value="zone">Selected site</option>
+        <option value="planet">Whole planet (−8.2 to +21.2 km)</option>
+      </select></div>
+    <div class="row sub"><span class="lbl" style="width:auto">Opacity:</span>
+      <input id="tint-op" type="range" min="20" max="100" step="5" value="65" aria-label="Elevation colour opacity" style="flex:1">
+      <span class="val" id="tint-opv">65%</span></div>
     <label class="layer" id="row-ctx"><input type="checkbox" id="l-ctx" checked>
       <span class="name">CTX imagery ~6 m<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="ctx-meta">MRO Context Camera orthomosaic (USGS for Mars 2020).</span></label>
@@ -290,7 +300,7 @@
       <div class="lg-h">Elevation colour <span class="badge b-der">DERIVED</span></div>
       <div class="legend-bar" id="lg-bar"></div>
       <div class="legend-ticks" id="lg-ticks"></div>
-      <div class="note">Metres, relative to the MOLA areoid. Range of this 1° crop only.</div>
+      <div class="note" id="lg-note">Metres, relative to the MOLA areoid.</div>
       <div class="lg-h">Hillshade <span class="badge b-der">DERIVED</span></div>
       <div class="hs-bar"></div>
       <div class="legend-ticks"><span>shadow</span><span>lit</span></div>
@@ -975,7 +985,78 @@ function applyCtxGlobal() {
 $('l-ctxg').onchange = () => { applyCtxGlobal(); updateEzImagery(); };
 $('l-ctx-colour').addEventListener('change', applyCtxGlobal);
 applyCtxGlobal();
-bind('l-elev', on => { elevLayer.show = on; });
+// Planet-wide elevation colour: Cesium's ElevationRamp globe material on the MOLA terrain heights, with the
+// same colour stops as the Jezero drape, blended over the imagery at the chosen opacity
+const PLANET = [-8200, 21200];                                  // MOLA elevation range of Mars, metres
+const tint = { min: min, max: max, goal: [min, max], op: 0.65 };
+const rampCanvas = document.createElement('canvas');
+rampCanvas.width = 256; rampCanvas.height = 1;
+function drawRamp() {
+  const g = rampCanvas.getContext('2d'), im = g.createImageData(256, 1);
+  for (let x = 0; x < 256; x++) {
+    const c = ramp(x / 255);
+    im.data.set([c[0], c[1], c[2], Math.round(255 * tint.op)], 4 * x);
+  }
+  g.putImageData(im, 0, 0);
+}
+drawRamp();
+const tintMat = C.Material.fromType('ElevationRamp', { image: rampCanvas, minimumHeight: min, maximumHeight: max });
+function applyTint() {
+  const on = $('l-elev').checked && $('l-terrain').checked;
+  scene.globe.material = on ? tintMat : undefined;
+  elevLayer.show = $('l-elev').checked;                         // Jezero's hillshaded 1° box
+  $('row-tint').classList.toggle('disabled', !$('l-elev').checked);
+}
+// Heights in the current view (or the selected site), 2nd–98th percentile, so the colours always span it
+function tintGoal() {
+  const mode = $('tint-range').value;
+  if (mode === 'planet') return PLANET;
+  let r;
+  if (mode === 'zone' && shownEz) r = { w: shownEz.w, e: shownEz.e, s: shownEz.s, n: shownEz.n };
+  else if (mode === 'zone') r = { w: BOX.w - 1.5, e: BOX.e + 1.5, s: BOX.s - 1.5, n: BOX.n + 1.5 };
+  else {
+    const vr = camera.computeViewRectangle(ell);
+    if (!vr) return PLANET;
+    r = { w: C.Math.toDegrees(vr.west), e: C.Math.toDegrees(vr.east), s: C.Math.toDegrees(vr.south), n: C.Math.toDegrees(vr.north) };
+    if (r.e < r.w) r.e += 360;
+    if (r.e - r.w > 150 || r.n - r.s > 100) return PLANET;
+  }
+  const zs = [], N = 32;
+  for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) {
+    let lon = r.w + (r.e - r.w) * (a + 0.5) / N; if (lon > 180) lon -= 360;
+    zs.push(height(lon, r.s + (r.n - r.s) * (b + 0.5) / N));
+  }
+  zs.sort((x, y) => x - y);
+  let lo = zs[Math.floor(zs.length * 0.02)], hi = zs[Math.ceil(zs.length * 0.98) - 1];
+  if (hi - lo < 50) { const m = (lo + hi) / 2; lo = m - 25; hi = m + 25; }
+  return [lo, hi];
+}
+function updateTint() { if ($('l-elev').checked) tint.goal = tintGoal(); }
+// Ease the range towards its goal so the colours don't jump when the view changes
+scene.preRender.addEventListener(() => {
+  if (!scene.globe.material) return;
+  const [g0, g1] = tint.goal;
+  if (Math.abs(tint.min - g0) < 1 && Math.abs(tint.max - g1) < 1) return;
+  tint.min += (g0 - tint.min) * 0.15; tint.max += (g1 - tint.max) * 0.15;
+  if (Math.abs(tint.min - g0) < 1) tint.min = g0;
+  if (Math.abs(tint.max - g1) < 1) tint.max = g1;
+  tintMat.uniforms.minimumHeight = tint.min; tintMat.uniforms.maximumHeight = tint.max;
+  tintLegend();
+});
+const fmtKm = v => Math.abs(v) >= 10000 ? `${(v / 1000).toFixed(1)} km` : `${Math.round(v).toLocaleString('en-US')} m`;
+function tintLegend() {
+  const [lo, hi] = tint.goal;
+  $('lg-ticks').innerHTML = [lo, (lo + hi) / 2, hi].map(v => `<span>${fmtKm(v)}</span>`).join('');
+  const mode = $('tint-range').value;
+  $('lg-note').textContent = 'Relative to the MOLA areoid. ' + (mode === 'planet' ? 'Fixed: the full elevation range of Mars.'
+    : mode === 'zone' ? `Stretched to ${shownEz ? shownEz.name : 'Jezero'} (2nd–98th percentile).`
+    : 'Stretched to the heights in view (2nd–98th percentile); updates as you move.');
+}
+bind('l-elev', () => { applyTint(); updateTint(); tintLegend(); });
+$('tint-range').onchange = () => { updateTint(); tintLegend(); };
+$('tint-op').oninput = e => { tint.op = e.target.value / 100; $('tint-opv').textContent = `${e.target.value}%`; drawRamp(); tintMat.uniforms.image = rampCanvas.toDataURL(); };
+$('l-terrain').addEventListener('change', applyTint);
+camera.moveEnd.addEventListener(() => { if ($('tint-range').value !== 'planet') { updateTint(); tintLegend(); } });
 function applyCtx() {
   const on = $('l-ctx').checked, colour = $('l-ctx-colour').checked && !!ctxColourLayer;
   if (ctxColourLayer) ctxColourLayer.show = on && colour;
@@ -1471,8 +1552,8 @@ function syncMapType() {
   $('mt-img').classList.toggle('on', !elev);
 }
 for (const id of ['l-ctx', 'l-elev']) $(id).addEventListener('change', syncMapType);
-$('mt-elev').onclick = () => { setLayer('l-elev', true); setLayer('l-ctx', false); syncMapType(); };
-$('mt-img').onclick = () => { setLayer('l-elev', false); setLayer('l-ctx', true); syncMapType(); };
+$('mt-elev').onclick = () => { setLayer('l-elev', true); syncMapType(); };
+$('mt-img').onclick = () => { setLayer('l-elev', false); syncMapType(); };
 if ($('l-ctx').disabled) $('mt-img').disabled = true;
 
 $('fs-btn').onclick = () => {

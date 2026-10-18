@@ -45,11 +45,14 @@ Google-style controls). Its name, logo and Google branding are not reused, and t
   - Data notes, then **Explore Jezero (Guided Tour)** in the framed run-style button.
   - **Map Layers**, each tagged by what it is:
     - MOLA terrain — `SOURCE`. Off flattens the surface.
-    - Elevation + hillshade — `DERIVED` from the MOLA DEM.
+    - Elevation colour — `DERIVED`: a colour gradient from the MOLA terrain heights over the whole planet
+      (Cesium's ElevationRamp globe material), blended over the imagery. Range: this view (auto-stretched
+      to the 2nd–98th percentile of heights in view, eased as you move), the selected site, or the whole
+      planet (−8.2 to +21.2 km); opacity slider. Jezero's 1° box adds its hillshade.
     - CTX imagery ~6 m — `SOURCE`.
     - DEM & CTX coverage — `OVERLAY` outlines.
     - Exploration zone (100 km) — `OVERLAY`.
-  - **Legend:** elevation colour bar with the crop's real range, hillshade, CTX, map symbols.
+  - **Legend:** elevation colour bar with the current colour range, hillshade, CTX, map symbols.
 - **Fly anywhere on Mars:**
   - **Double-click any point** (any tool mode, 3D or 2D) to fly there, centred on the surface, with the
     inspector open. Each double-click goes about a third of the remaining distance closer.
@@ -75,8 +78,8 @@ Google-style controls). Its name, logo and Google branding are not reused, and t
 - **Map controls:**
   - Top left: Navigate / Inspect / Fly to tools, zoom in/out, reset (Jezero overview, north up, 3D),
     compass (click for north up), "?" for camera help.
-  - Top right: **Elevation | Imagery** switch, full screen. Imagery (the default) shows CTX and hides
-    the Jezero elevation colours; Elevation does the reverse.
+  - Top right: **Elevation | Imagery** switch, full screen. Elevation turns the planet-wide elevation
+    colours on over the imagery; Imagery (the default) turns them off.
   - Bottom right: scale bar, measured at the view centre.
 - **Cards on the map:** the site panel (click the Jezero marker) and the terrain inspector (click the
   terrain in Inspect mode) with latitude, longitude, MOLA elevation, distance from the marker and
