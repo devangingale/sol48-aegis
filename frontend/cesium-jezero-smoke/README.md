@@ -17,6 +17,7 @@ sh frontend/cesium-jezero-smoke/fetch-ctx-dtm.sh       # Jezero 20 m CTX relief,
 sh frontend/cesium-jezero-smoke/fetch-ez-sites.sh      # 39 Exploration Zone CTX images, ~60 MB, ~2 min
 sh frontend/cesium-jezero-smoke/colourise-ez-sites.sh  # colour versions from Viking, ~50 MB, ~3 min
 sh frontend/cesium-jezero-smoke/fetch-ez-detail.sh     # ~40 m colour imagery for all zones, ~180 MB, ~8 min
+sh frontend/cesium-jezero-smoke/fetch-ez-hires.sh      # ~5 m, 30 x 30 km patch per zone (like Jezero's), ~240 MB, ~1 h
 ```
 
 Then serve the **repo root** (the page reads `../../poc-qgis/`) and open the page in a visible tab:
@@ -115,7 +116,13 @@ THEMIS stays optional, off by default.
 - a **guided tour**, "Explore <site>": overview, centre, lowest and highest sampled points, and the
   footprint, with captions from the zone's real numbers and nearest IAU names;
 - **~40 m colour imagery** (`fetch-ez-detail.sh`: each mosaic's ~6,000 px overview level, coloured
-  with Viking, split into 4 quadrants loaded one at a time), falling back to ~80 m.
+  with Viking, split into 4 quadrants loaded one at a time), falling back to ~80 m;
+- **a Jezero-style ~5 m patch** (`fetch-ez-hires.sh`): a ~30 × 30 km window of the CTX mosaic at its
+  native resolution around the zone centre (moved to the nearest fully imaged spot if the centre is in
+  a gap), read with range requests rather than downloading the 1.4–4 GB files. Coloured the same way, so
+  it matches the 40 m layer under it; outlined in dashed white, and a "Full-resolution close-up" tour
+  step. Terrain stays 463 m MOLA: USGS 20 m CTX elevation models exist only for a few sites (Jezero's
+  is used).
 
 ## Source vs derived
 

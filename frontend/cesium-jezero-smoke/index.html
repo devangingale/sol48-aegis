@@ -276,8 +276,8 @@
       <span class="name">Exploration Zones (NASA)<span class="badge b-ovl">OVERLAY</span></span>
       <span class="meta" id="ez-meta">NASA's candidate human landing sites (2015 workshop): 38 cyan markers plus Jezero. Click one for details, or pick it under View → Site.</span></label>
     <label class="layer sub" id="row-ez-img"><input type="checkbox" id="l-ez-img" checked>
-      <span class="name">Zone CTX images (~80 m)<span class="badge b-src">SOURCE</span></span>
-      <span class="meta">USGS CTX mosaic of the selected zone (NASA MRO CTX), reduced to ~80 m/px, ~4× sharper than Viking. Coloured with Viking when "Colourise CTX with Viking" is on. Loads for the zone you select.</span></label>
+      <span class="name">Zone CTX images (5–80 m)<span class="badge b-src">SOURCE</span></span>
+      <span class="meta">USGS CTX mosaic of the selected zone (NASA MRO CTX), ~40 m/px over the zone plus a ~30 km patch at the full ~5 m (like Jezero's), coloured with Viking; ~80 m grey when "Colourise CTX with Viking" is off. Loads for the zone you select.</span></label>
     <label class="layer" id="row-names"><input type="checkbox" id="l-names" checked>
       <span class="name">Place names (IAU)<span class="badge b-ovl">OVERLAY</span></span>
       <span class="meta" id="names-meta">Official names from the IAU/USGS Gazetteer of Planetary Nomenclature. Larger features show from farther away. Click a name for details.</span></label>
@@ -1056,6 +1056,10 @@ function placeSites() {
 placeSites();
 const ezBoxEnt = viewer.entities.add({ show: false, polyline: { positions: [], width: 2,
   material: new C.PolylineDashMaterialProperty({ color: EZ_COLOR, dashLength: 16 }), clampToGround: true } });
+// Outline of the selected zone's ~5 m patch, like Jezero's CTX 6 m box
+const ezHiresEnt = viewer.entities.add({ show: false, polyline: { positions: [], width: 2,
+  material: new C.PolylineDashMaterialProperty({ color: C.Color.WHITE, dashLength: 12 }), clampToGround: true } });
+$('l-cov').addEventListener('change', () => { ezHiresEnt.show = $('l-cov').checked && !!shownEz?.hires; });
 if (!ezSites.length) {
   $('ez-meta').textContent = 'Not found. Run fetch-ez-sites.sh to download them (~60 MB for 39 sites).';
   for (const id of ['l-ez', 'l-ez-img']) { $(id).checked = false; $(id).disabled = true; }
@@ -1067,7 +1071,8 @@ const EZ_NEAR = 2.5e6, EZ_FAR = 4e6;
 // else ~80 m colour (colourise-ez-sites.sh), else ~80 m raw grey CTX
 function ezWanted(s) {
   const colour = $('l-ctx-colour').checked;
-  if (colour && s.detail) return { key: 'detail', parts: s.detail.quads };
+  // plus the Jezero-style ~5 m patch (fetch-ez-hires.sh) on top, loaded last
+  if (colour && s.detail) return { key: s.hires ? 'detail+hires' : 'detail', parts: s.detail.quads.concat(s.hires ? s.hires.quads : []) };
   const file = colour && s.file_colour ? s.file_colour : s.file;
   return { key: file, parts: [{ file, w: s.w, e: s.e, s: s.s, n: s.n, px: s.px }] };
 }
@@ -1101,6 +1106,8 @@ async function updateEzImagery() {
   }
 }
 $('l-ez-img').onchange = updateEzImagery;
+// Also re-check every second: a fly-to doesn't always end with a moveEnd once it has settled
+setInterval(() => { if (shownEz || ezSites.some(s => s.layers)) updateEzImagery(); }, 1000);
 // Switching colour/grey swaps the zone texture: drop it, then load the other version
 $('l-ctx-colour').addEventListener('change', () => updateEzImagery().then(updateEzImagery));
 $('l-ez').onchange = () => { ezPoints.show = $('l-ez').checked; if (!$('l-ez').checked) { ezBoxEnt.show = false; ezRingEnt.show = false; } declutter(true); };
@@ -1197,12 +1204,17 @@ function showEz(id, statsOnly) {
     <dt>Shown here</dt><dd>~${(s.detail && $('l-ctx-colour').checked ? s.detail.tex_m : s.tex_m).toFixed(0)} m/px<small>${
       s.detail && $('l-ctx-colour').checked ? `${s.detail.px[0]} × ${s.detail.px[1]} px, in 4 parts, coloured with Viking` : `${s.px[0]} × ${s.px[1]} px reduced level`}</small></dd>
     <dt>Coverage</dt><dd>${Math.round(s.coverage * 100)}%<small>Of the zone's bounding box</small></dd>
+    ${s.hires ? `<dt>Full-resolution patch</dt><dd>~${s.hires.tex_m.toFixed(0)} m/px<small>${
+      Math.round(gcKm(s.hires.w, (s.hires.s + s.hires.n) / 2, s.hires.e, (s.hires.s + s.hires.n) / 2))} × ${Math.round(gcKm(s.hires.w, s.hires.s, s.hires.w, s.hires.n))} km at native CTX resolution, like Jezero's; white dashed box${
+      $('l-ctx-colour').checked ? '' : '. Shown when "Colourise CTX with Viking" is on'}</small></dd>` : ''}
     ${nearestNames(s.lon, s.lat)}`;
   $('ez-link').href = s.source;
   $('ez').hidden = false;
   ezBoxEnt.polyline.positions = C.Cartesian3.fromDegreesArray([s.w, s.s, s.e, s.s, s.e, s.n, s.w, s.n, s.w, s.s], ell);
   ezBoxEnt.show = $('l-ez').checked;
   ezRingEnt.polyline.positions = ringAround(s.lon, s.lat, 100);
+  if (s.hires) ezHiresEnt.polyline.positions = boxLine(s.hires);
+  ezHiresEnt.show = !!s.hires && $('l-cov').checked;
   ezRingEnt.show = $('l-ez').checked && $('l-zone').checked;
   $('explore').textContent = tour.on ? '■ Stop Guided Tour' : `▶ Explore ${s.name} (Guided Tour)`;
   if (statsOnly) return;
@@ -1219,7 +1231,7 @@ $('ez-fly').onclick = () => shownEz && flyToEz(shownEz);
 $('sitesel').onchange = e => {
   const id = e.target.value;
   if (id === 'jezero') {
-    $('ez').hidden = true; ezBoxEnt.show = false; ezRingEnt.show = false; shownEz = null; updateEzImagery();
+    $('ez').hidden = true; ezBoxEnt.show = false; ezRingEnt.show = false; ezHiresEnt.show = false; shownEz = null; updateEzImagery();
     $('explore').textContent = '▶ Explore Jezero (Guided Tour)';
     $('camsel').value = 'overview'; siteView('overview');
   }
@@ -1800,12 +1812,14 @@ function zoneSteps(s) {
              MOLA elevations here run from ${fmtM(st.lo.z)} to ${fmtM(st.hi.z)}. ${st.inside.length} IAU-named features lie inside.` },
     { title: 'Zone centre', aim: { lon: s.lon, lat: s.lat, range: km * 400, heading: 30, pitch: -45 },
       text: `The centre sits at ${fmtM(height(s.lon, s.lat))}. Nearest named feature: ${near(s.lon, s.lat)}.` },
+    ...(s.hires ? [{ title: 'Full-resolution close-up', aim: { lon: (s.hires.w + s.hires.e) / 2, lat: (s.hires.s + s.hires.n) / 2, range: 26000, heading: 20, pitch: -35 },
+      text: `Inside the white dashed box, CTX at its native ~${s.hires.tex_m.toFixed(0)} m/px, as at Jezero. Nearest named feature: ${near((s.hires.w + s.hires.e) / 2, (s.hires.s + s.hires.n) / 2)}.` }] : []),
     { title: 'Lowest point sampled', aim: { lon: st.lo.lon, lat: st.lo.lat, range: km * 300, heading: 0, pitch: -35 },
       text: `${fmtM(st.lo.z)} at ${fmtLat(st.lo.lat)}, ${fmtLon(st.lo.lon)} (41 × 41 MOLA samples across the zone). Nearest named feature: ${near(st.lo.lon, st.lo.lat)}.` },
     { title: 'Highest point sampled', aim: { lon: st.hi.lon, lat: st.hi.lat, range: km * 300, heading: 180, pitch: -35 },
       text: `${fmtM(st.hi.z)} at ${fmtLat(st.hi.lat)}, ${fmtLon(st.hi.lon)}: ${fmtM(st.hi.z - st.lo.z)} above the lowest point. Nearest named feature: ${near(st.hi.lon, st.hi.lat)}.` },
     { title: 'Footprint and exploration range', aim: { lon: s.lon, lat: s.lat, range: km * 2200, heading: 0, pitch: -90 },
-      text: `Dashed cyan: the zone's imaged footprint. Yellow: a 100 km radius around its centre, the exploration range used for Jezero.` },
+      text: `Dashed cyan: the zone's imaged footprint. Yellow: a 100 km radius around its centre, the exploration range used for Jezero.${s.hires ? ' Dashed white: the ~5 m full-resolution patch.' : ''}` },
   ];
 }
 let STEPS = JEZERO_STEPS;
@@ -1891,7 +1905,7 @@ setTimeout(() => { if (!tour.on) goJezero(); }, 1500);
 status(`MOLA ${dem.w}×${dem.h} · names ${names.length} · global ${globalDem ? `${globalDem.w}×${globalDem.h}` : 'missing'} · CTX ${ctxLayer ? `${CTX_PX.w}×${CTX_PX.h}` : 'missing'} · Cesium ${C.VERSION}`);
 if (!globalDem) $('terrain-meta').textContent =
   '3D relief for the Jezero crop only (463 m/px). Global grid not found: run fetch-mola-global.sh. Elsewhere the globe is a flat placeholder.';
-window.smoke = { viewer, dem: { min, max, mean }, inspect, startTour, stopTour, showStep, tour, setTool };
+window.smoke = { viewer, dem: { min, max, mean }, inspect, startTour, stopTour, showStep, tour, setTool, ezSites, updateEzImagery };
 </script>
 </body>
 </html>
