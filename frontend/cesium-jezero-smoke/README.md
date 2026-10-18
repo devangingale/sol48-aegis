@@ -17,7 +17,8 @@ sh frontend/cesium-jezero-smoke/fetch-ctx-dtm.sh       # Jezero 20 m CTX relief,
 sh frontend/cesium-jezero-smoke/fetch-ez-sites.sh      # 39 Exploration Zone CTX images, ~60 MB, ~2 min
 sh frontend/cesium-jezero-smoke/colourise-ez-sites.sh  # colour versions from Viking, ~50 MB, ~3 min
 sh frontend/cesium-jezero-smoke/fetch-ez-detail.sh     # ~40 m colour imagery for all zones, ~180 MB, ~8 min
-sh frontend/cesium-jezero-smoke/fetch-ez-hires.sh      # ~5 m, 30 x 30 km patch per zone (like Jezero's), ~240 MB, ~1 h
+sh frontend/cesium-jezero-smoke/fetch-ez-hires.sh      # ~5 m, 30 x 30 km patch per zone (like Jezero's), ~200 MB, ~35 min
+sh frontend/cesium-jezero-smoke/fetch-ez-dem.sh        # ~200 m elevation per zone (+ 20 m at Gale, Hadriacus), ~60 MB
 ```
 
 Then serve the **repo root** (the page reads `../../poc-qgis/`) and open the page in a visible tab:
@@ -126,6 +127,14 @@ THEMIS stays optional, off by default.
   it matches the 40 m layer under it; outlined in dashed white, and a "Full-resolution close-up" tour
   step. Terrain stays 463 m MOLA: USGS 20 m CTX elevation models exist only for a few sites (Jezero's
   is used).
+- **The whole zone at ~5 m, streamed** ("Zone CTX ~5 m, streamed" layer): when you zoom in, the tiles on
+  screen are read straight from the zone's USGS CTX mosaic (range requests; nothing is stored), at
+  10–5 m/px. Colour = the 40 m colour layer × (CTX ÷ the same CTX at 40 m), so it is identical to the
+  layer under it at 40 m scale and only adds detail; tiles sharpen in as they arrive (~2 s each).
+- **Zone terrain at ~200 m** (`fetch-ez-dem.sh`): the HRSC + MOLA blended DEM v2 (USGS; ESA Mars Express
+  HRSC stereo blended with NASA MGS MOLA), read row by row for each zone's box only. Loaded on selection
+  (~1 s) and blended into the terrain; Gale and Hadriacus Palus add their 1 m HiRISE DTM mosaics read at
+  20 m, like Jezero's 20 m CTX DTM.
 
 ## Source vs derived
 

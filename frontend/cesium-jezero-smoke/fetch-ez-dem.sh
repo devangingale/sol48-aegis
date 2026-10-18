@@ -75,7 +75,11 @@ def gale20():
     local = threading.local()
     def row(j):
         if not hasattr(local, 'b'): local.ds = gdal.Open(url); local.b = local.ds.GetRasterBand(1)   # keep ds alive
-        r = local.b.ReadAsArray(0, j * S + S // 2, W, 1)[0, : (W // S) * S].reshape(-1, S)
+        for k in range(4):                                             # retry truncated reads
+            try: r = local.b.ReadAsArray(0, j * S + S // 2, W, 1)[0, : (W // S) * S].reshape(-1, S); break
+            except Exception:
+                if k == 3: raise
+                local.ds = gdal.Open(url); local.b = local.ds.GetRasterBand(1); time.sleep(2)
         bad = r <= -32000
         cnt = (~bad).sum(1)
         out = np.where(cnt > S // 2, np.where(bad, 0, r).sum(1) / np.maximum(cnt, 1), np.nan)
@@ -84,12 +88,19 @@ def gale20():
     return a, x0, x0 + (W // S) * S * px, y0, y0 + (H // S) * S * py, 'MSL Gale HiRISE DTM mosaic v3 (USGS Astrogeology), 1 m, read at 20 m'
 
 def hadriacus20():
-    ds = gdal.Open('/vsicurl/' + BUCKET + 'HadriacusPalus/HadriacusPalus_DEM_mosaic_1m_Equi0_16bit.tif')
-    W, H = ds.RasterXSize, ds.RasterYSize; x0, px, _, y0, _, py = ds.GetGeoTransform(); S = 20
-    b = ds.GetRasterBand(1); nd = b.GetNoDataValue()
+    url = '/vsicurl/' + BUCKET + 'HadriacusPalus/HadriacusPalus_DEM_mosaic_1m_Equi0_16bit.tif'
+    ds = gdal.Open(url); W, H = ds.RasterXSize, ds.RasterYSize
+    x0, px, _, y0, _, py = ds.GetGeoTransform(); S = 20; nd = ds.GetRasterBand(1).GetNoDataValue()
     w2, h2 = W // S, H // S
-    a = b.ReadAsArray(0, 0, w2 * S, h2 * S, buf_xsize=w2, buf_ysize=h2, resample_alg=gdal.GRIORA_Average).astype(np.float32)
-    a[a <= nd + 0.5] = np.nan
+    local = threading.local()
+    def strip(k):                    # 256 source rows (one row of tiles) -> averaged to 20 m, in parallel
+        if not hasattr(local, 'b'): local.ds = gdal.Open(url); local.b = local.ds.GetRasterBand(1)
+        r0, r1 = k * 260, min(h2 * S, (k + 1) * 260)                    # 260 = 13 output rows of 20
+        a = local.b.ReadAsArray(0, r0, w2 * S, r1 - r0).astype(np.float32)
+        a[a <= nd + 0.5] = np.nan
+        a = a.reshape((r1 - r0) // S, S, w2, S)
+        with np.errstate(invalid='ignore'): return np.nanmean(a, axis=(1, 3))
+    with cf.ThreadPoolExecutor(12) as ex: a = np.concatenate(list(ex.map(strip, range(math.ceil(h2 * S / 260)))))
     return a, x0, x0 + w2 * S * px, y0, y0 + h2 * S * py, 'Hadriacus Palus HiRISE DTM mosaic (USGS Astrogeology), 1 m, read at 20 m'
 
 FINE = {'gale': gale20, 'hadriacus': hadriacus20}
