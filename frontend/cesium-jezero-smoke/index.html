@@ -1169,6 +1169,7 @@ async function preloadZone(s) {
 function showEz(id, statsOnly) {
   const s = ezSites.find(x => x.id === id);
   if (!s) return;
+  if (statsOnly && $('ez').hidden) return;      // refreshing stats: don't re-open a card the user closed
   shownEz = s;
   const kmW = R_MARS * C.Math.toRadians(s.e - s.w) * Math.cos(C.Math.toRadians(s.lat)) / 1000, kmH = R_MARS * C.Math.toRadians(s.n - s.s) / 1000;
   const cell = detailOn && cellAt(s.lon, s.lat), z = height(s.lon, s.lat);
