@@ -208,7 +208,10 @@
       <select id="sitesel"><option value="jezero">Jezero (detailed)</option></select></div>
     <div class="row"><label for="camsel">Camera:</label>
       <select id="camsel">
-        <option value="jezero">Jezero overview</option>
+        <option value="overview">Site overview</option>
+        <option value="topdown">Top-down</option>
+        <option value="low">Low angle</option>
+        <option value="orbit">Orbit site</option>
         <option value="globe">Whole planet</option>
       </select></div>
     <div class="row"><label for="mode">Scene mode:</label>
@@ -323,7 +326,7 @@
     <div id="zoom" class="ctl" role="group" aria-label="Zoom">
       <button id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
       <button id="zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
-      <button id="b-reset" aria-label="Reset view" title="Reset: Jezero overview, north up, 3D">
+      <button id="b-reset" aria-label="Reset view" title="Reset: overview of the selected site, north up, 3D">
         <svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>
     </div>
     <button id="compass" class="ctl" title="Compass: click to turn north up" aria-label="North up">
@@ -1115,14 +1118,15 @@ function showEz(id) {
   updateEzImagery();
 }
 function flyToEz(s) {
-  stopTour(); stopOrbit(); showEz(s.id);
-  const km = Math.max(s.e - s.w, s.n - s.s) * Math.PI / 180 * R_MARS;
-  ensure3D().then(() => flyAim({ lon: s.lon, lat: s.lat, range: km * 1.6, heading: 0, pitch: -55 }, 2.5));
+  showEz(s.id);
+  $('sitesel').value = s.id;
+  $('camsel').value = 'overview';
+  siteView('overview');
 }
 $('ez-fly').onclick = () => shownEz && flyToEz(shownEz);
 $('sitesel').onchange = e => {
   const id = e.target.value;
-  if (id === 'jezero') { stopTour(); stopOrbit(); $('ez').hidden = true; ezBoxEnt.show = false; ensure3D().then(() => fly(VIEW_JEZERO)); }
+  if (id === 'jezero') { $('ez').hidden = true; ezBoxEnt.show = false; $('camsel').value = 'overview'; siteView('overview'); }
   else flyToEz(ezSites.find(s => s.id === id));
 };
 
@@ -1136,6 +1140,8 @@ const nameRefs = [];
 for (let i = 0; i < names.length; i++) {
   const f = names[i];
   if (f.n === 'Jezero') continue;
+  // A zone marker with the same name nearby (e.g. Gale) already labels it
+  if (ezSites.some(s => s.name === f.n && Math.abs(s.lat - f.lat) < 3 && Math.abs(s.lon - f.lon) < 3)) continue;
   const big = f.d >= 1000, mid = f.d >= 150;
   nameRefs.push([nameLabels.add({
     id: { featureIdx: i }, text: big ? f.n.toUpperCase() : f.n,
@@ -1452,13 +1458,38 @@ const VIEW_JEZERO = { lon: SITE.lon, lat: SITE.lat - 1.25, h: 45000, heading: 0,
 const VIEW_JEZERO_2D = { lon: SITE.lon, lat: SITE.lat, h: 160000 };
 const VIEW_GLOBE = { lon: SITE.lon, lat: SITE.lat, h: 12e6, pitch: -90 };
 const goJezero = () => fly(scene.mode === C.SceneMode.SCENE2D ? VIEW_JEZERO_2D : VIEW_JEZERO);
-$('camsel').onchange = e => { stopTour(); stopOrbit(); e.target.value === 'globe' ? fly(VIEW_GLOBE) : goJezero(); };
+// Camera presets for whichever site is selected under View → Site (Jezero or an Exploration Zone).
+// Distances scale with the site's size, so each preset frames the site the same way.
+function currentSite() {
+  const id = $('sitesel').value;
+  const s = id !== 'jezero' && ezSites.find(x => x.id === id);
+  if (!s) return { lon: SITE.lon, lat: SITE.lat, km: 60 };
+  return { lon: s.lon, lat: s.lat, km: Math.max((s.e - s.w) * Math.cos(C.Math.toRadians(s.lat)), s.n - s.s) * Math.PI / 180 * R_MARS / 1000 };
+}
+const SITE_VIEWS = {
+  overview: { range: 1.6, pitch: -40 },   // tilted, whole site in view
+  topdown:  { range: 1.9, pitch: -90 },   // map-like, straight down
+  low:      { range: 0.9, pitch: -12 },   // near the horizon, relief stands out
+  orbit:    { range: 1.3, pitch: -30 },   // then circle around the centre
+};
+async function siteView(kind) {
+  stopTour(); stopOrbit();
+  const s = currentSite();
+  if (kind === 'globe') return fly({ lon: s.lon, lat: s.lat, h: 12e6, pitch: -90 });
+  const v = SITE_VIEWS[kind] || SITE_VIEWS.overview;
+  if (scene.mode === C.SceneMode.SCENE2D) return fly({ lon: s.lon, lat: s.lat, h: s.km * 1000 * v.range * 1.6 });
+  await ensure3D();
+  await flyAim({ lon: s.lon, lat: s.lat, range: s.km * 1000 * v.range, heading: 0, pitch: v.pitch }, 2.5);
+  if (kind === 'orbit' && $('camsel').value === 'orbit') startOrbit(s.lon, s.lat);
+}
+$('camsel').onchange = e => siteView(e.target.value);
 $('mode').onchange = e => {
   stopTour();
   if (e.target.value === '2d') { if (scene.mode !== C.SceneMode.SCENE2D) scene.morphTo2D(1.0); }
   else ensure3D();
 };
-$('b-reset').onclick = async () => { stopTour(); stopOrbit(); $('camsel').value = 'jezero'; await ensure3D(); fly(VIEW_JEZERO, 1.8); };
+// Reset: the selected site's overview, north up, 3D
+$('b-reset').onclick = () => { $('camsel').value = 'overview'; siteView('overview'); };
 
 // Zoom by a fraction of the distance to whatever is at the view centre
 function zoomBy(f) {

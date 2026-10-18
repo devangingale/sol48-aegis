@@ -36,7 +36,9 @@ Google-style controls). Its name, logo and Google branding are not reused, and t
 - **Header:** Sol 48 · AEGIS mark, and a search button that takes "lat, lon" in degrees, flies
   there and opens the inspector.
 - **Left panel:**
-  - **View:** Camera (Jezero overview / whole planet) and Scene mode (3D globe / 2D map).
+  - **View:** Site (Jezero or any Exploration Zone), Camera presets for that site (site overview,
+    top-down, low angle, orbit site, whole planet; distances scale with the site's size), and Scene
+    mode (3D globe / 2D map). Reset returns to the selected site's overview, north up.
   - **Terrain Configuration:** vertical exaggeration 1–10× and "True scale (1×)". Visual only.
   - Data notes, then **Explore Jezero (Guided Tour)** in the framed run-style button.
   - **Map Layers**, each tagged by what it is:
