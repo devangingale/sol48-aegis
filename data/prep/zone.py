@@ -117,7 +117,7 @@ def disk_focal(a: np.ndarray, radius_km: float, op: str) -> np.ndarray:
                 total += _row_window(np.where(valid, source, 0.0), dc)
                 if nvalid is not None:
                     nvalid += _row_window(valid.astype(np.float64), dc)
-        
+
     if op == "count":
         return out.astype(np.float32)
     if op == "max":
@@ -266,6 +266,7 @@ def crism_cutoffs(k_values: tuple[int, ...] = (2, 3, 4), force: bool = False) ->
     max_abs = float(value(settings, "crism_abs_max"))
     vrt_files = build_crism_vrts()
     from osgeo import gdal
+    gdal.UseExceptions()
     gdal.SetConfigOption("GDAL_VRT_RAWRASTERBAND_ALLOWED_SOURCE", _gdal_raw_root())
     products: dict[str, Any] = {}
     for band, files in vrt_files.items():
@@ -316,6 +317,7 @@ def crism_cutoffs(k_values: tuple[int, ...] = (2, 3, 4), force: bool = False) ->
 def crism_zone(lat: float, lon_east: float, radius_km: float) -> dict[str, Any]:
     """Return per-band valid-pixel detection shares and supported CRISM types in a site disk."""
     from osgeo import gdal
+    gdal.UseExceptions()
     settings = load_settings(); require(settings, "crism_abs_max", "crism_mad_k", "crism_min_pixels")
     cutoff_doc = crism_cutoffs(k_values=(2, 3, 4))
     k = int(value(settings, "crism_mad_k"))
