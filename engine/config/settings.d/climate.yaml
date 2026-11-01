@@ -1,0 +1,7 @@
+obliquity_deg: {value: 25.19, unit: deg, baseline: J2000 Mars obliquity, source: "key numbers #32 — Allison & McEwen 2000, Table 4", status: cited}
+semi_major_axis_au: {value: 1.52368, unit: AU, baseline: Mars orbit, source: "key numbers #34 — Allison & McEwen 2000, Table 4", status: cited}
+eccentricity: {value: 0.0934, unit: fraction, baseline: Mars orbit, source: "key numbers #33 — Allison & McEwen 2000, Table 4", status: cited}
+perihelion_ls_deg: {value: 251.0, unit: deg, baseline: Mars orbit, source: "key numbers #35 — Allison & McEwen 2000, Table 4", status: cited}
+solar_hours: {value: 24, unit: hourly samples, baseline: daily mean insolation, source: team assumption, status: team_assumption}
+langlais_lmax: {value: 134, unit: spherical harmonic degree, baseline: crustal field expansion, source: "Langlais et al. 2019, DOI 10.1029/2018JE005854", status: cited}
+langlais_radius_m: {value: 3393500, unit: m, baseline: field expansion radius, source: "Langlais et al. 2019, DOI 10.1029/2018JE005854", status: cited}

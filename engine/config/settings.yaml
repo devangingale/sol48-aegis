@@ -1,0 +1,103 @@
+lat_max_deg:
+  value: 50
+  unit: deg
+  baseline: planetocentric latitude
+  source: "key numbers #2 — Bussey & Hoffman 2016, NTRS 20160001040, p. 7"
+  status: cited
+elev_max_m:
+  value: 2000
+  unit: m MOLA
+  baseline: MOLA elevation
+  source: "key numbers #3 — NTRS 20160001040, p. 7"
+  status: cited
+slope_p90_max_deg: {value: 8, unit: deg, baseline: MOLA grid p90, source: team assumption, status: team_assumption}
+roughness_max_m: {value: 25, unit: m, baseline: MOLA grid roughness, source: team assumption, status: team_assumption}
+pad_slope_max_deg:
+  value: 15
+  unit: deg
+  baseline: 2 m and 5 m
+  source: "key numbers #86 — R11/audit R11: InSight <15° at 1–5 m (Golombek et al. 2017 §2.7), MER <15° at 3 m (Anderson et al. 2003); robotic precedent"
+  status: team_assumption
+  note: "sweep row 30° at 2–5 m (#5, Golombek et al. 2012 Table 3)"
+pad_rock_max_pct:
+  value: 8
+  unit: percent
+  baseline: pad scale
+  source: "key numbers #6 — Golombek et al. 2012, Table 3, p. 647"
+  status: cited
+zone_radius_km:
+  value: 100
+  unit: km
+  baseline: exploration-zone radius
+  source: "key numbers #1 — Bussey & Hoffman 2015, NTRS 20150013826"
+  status: cited
+min_separation_km: {value: 100, unit: km, baseline: candidate centres, source: team assumption, status: team_assumption}
+candidate_cap: {value: 200, unit: sites, baseline: shortlist cap, source: team assumption, status: team_assumption}
+mc_runs_grid: {value: 1500, unit: runs, baseline: global grid, source: "dry-run convergence update; design rev 5 §3c", status: team_assumption}
+mc_runs_shortlist: {value: 10000, unit: runs, baseline: shortlist, source: team assumption, status: team_assumption}
+mc_tolerance: {value: 0.5, unit: pct-rank points, baseline: shortlist Monte Carlo, source: team assumption, status: team_assumption}
+mc_tolerance_grid: {value: 1.5, unit: pct-rank points, baseline: p99 per-cell standard error, source: "team assumption; design rev 5 §3c", status: team_assumption}
+validation_match_bins: {value: {lat_deg: 5, elev_m: 500}, unit: deg and m, baseline: matched validation, source: team assumption, status: team_assumption}
+validation_zone_radius_cells: {value: 3, unit: cells, baseline: zone validation radius (~11 km N–S), source: team assumption, status: team_assumption}
+validation_auc_min: {value: 0.70, unit: AUC, baseline: all passing cells, source: team assumption, status: team_assumption}
+validation_auc_matched_min: {value: 0.60, unit: AUC, baseline: latitude/elevation matched, source: team assumption, status: team_assumption}
+top_k: {value: 10, unit: sites, baseline: shortlist, source: team assumption, status: team_assumption}
+rover_slope_max_deg:
+  value: 25
+  unit: deg
+  baseline: moving slope
+  source: "key numbers #16 — Apollo 17 press kit, NTRS 20090012049"
+  status: cited
+walk_back_km:
+  value: 15
+  unit: km
+  baseline: nominal cache leg
+  source: "key numbers #12 — DRA 5.0, NASA/SP-2009-566, printed p. 6"
+  status: cited
+ti_optimum_tiu: {value: 300, unit: tiu, baseline: trafficability proxy, source: team assumption, status: team_assumption}
+storm_tau_ir: {value: 0.5, unit: tau_IR, baseline: storm activity cutoff, source: team assumption, status: team_assumption}
+ir_to_vis: {value: 2.6, unit: ratio, baseline: dust opacity conversion, source: "Montabone et al. 2015 §2.2, research D", status: cited}
+solar_constant_wm2: {value: 1371, unit: W/m², baseline: solar flux model, source: "Appelbaum & Flood 1990, flux model constant", status: cited}
+surface_albedo: {value: 0.2, unit: fraction, baseline: fit valid 0.1–0.4, source: team assumption, status: team_assumption}
+ice_ci_min: {value: 0.5, unit: CI, baseline: ice detection, source: team assumption, status: team_assumption}
+dose_kappa:
+  value: -0.13
+  unit: µGy/day/Pa
+  baseline: Gale linear pressure coefficient
+  source: "key numbers #19 — Guo et al. 2015, ApJ 810:24, §3"
+  status: cited
+dose_p0_pa:
+  value: 840
+  unit: Pa
+  baseline: Gale reference pressure
+  source: "key numbers #20 — Guo et al. 2015, §3.1"
+  status: cited
+dose_d0:
+  value: 267.17
+  unit: µGy/day
+  baseline: Gale detector E
+  source: "key numbers #21 — Guo et al. 2015, §3.2"
+  status: cited
+z_gale_m:
+  value: -4400
+  unit: m MOLA
+  baseline: Gale elevation
+  source: "key numbers #22 — Guo et al. 2015 / MSL"
+  status: cited
+scale_height_m:
+  value: 10800
+  unit: m
+  baseline: Mars atmosphere
+  source: "key numbers #23 — computed from RT/(Mg), T≈210 K, M=43.34 g/mol, g=3.72 m/s²"
+  status: cited
+dose_p_valid:
+  value: [700, 950]
+  unit: Pa
+  baseline: Gale pressure validity envelope
+  source: "key numbers #19 — Guo et al. 2015, ApJ 810:24, §3"
+  status: cited
+stay_duration_sols: {value: 500, unit: sols, baseline: mission stay, source: team assumption, status: team_assumption}
+crism_abs_max: {value: 1.0, unit: absolute band value, baseline: plausibility filter, source: team assumption, status: team_assumption}
+crism_mad_k: {value: 3, unit: MAD, baseline: pooled per-band cutoff, source: "team assumption; Viviano-Beck 2014 publishes no thresholds (key numbers #49)", status: team_assumption}
+crism_min_pixels: {value: 9, unit: pixels, baseline: detection support, source: team assumption, status: team_assumption}
+ice_depth: {value: "0_1m", unit: depth bin, baseline: primary excavatable ice layer, source: "team assumption; Devang decision 01/11/2026, design rev 5 §3c", status: team_assumption}

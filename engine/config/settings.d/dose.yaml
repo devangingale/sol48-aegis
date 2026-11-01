@@ -1,0 +1,12 @@
+dose_cycle_years:
+  value: 11
+  unit: years
+  baseline: approximate solar cycle used for post-2030 RAD analogue
+  source: "key numbers #45–46 and design §10"
+  status: team_assumption
+dose_jezero_z_m:
+  value: -2600
+  unit: m MOLA
+  baseline: Jezero landing site fallback when the MOLA layer is unavailable
+  source: team assumption
+  status: team_assumption

@@ -16,6 +16,7 @@ node_modules/
 *.lbl
 *.csv
 !assets/*.csv
+!data/known_sites.csv
 
 # Secrets / env
 .env

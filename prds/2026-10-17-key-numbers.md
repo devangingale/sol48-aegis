@@ -210,6 +210,8 @@ and do not count other space agencies' data as third-party. These are therefore 
 | 84 | NASA MSFC solar-cycle forecast | monthly; `oct2026ssn-prd.txt` (sunspot + Ap) and `oct2026f10-prd.txt` / `oct2026f10-prd75.txt` (F10.7) under nasa.gov/wp-content/uploads/2026/10/. **MSFC is not frozen** | nasa.gov | audit R10 |
 | 85 | NASA-hosted global DEM finer than MOLA 128 ppd | **NOT FOUND**; local PDS CTX/HiRISE DTMs only | research R10 | audit R10 |
 
+| 86 | Habitat-pad slope veto (R11, resolves #5 vs #57) | **< 15° at 2 m and 5 m baselines** — `team_assumption`, robotic precedent, not a human-lander limit; **#5 (< 30° at 2–5 m, MSL final) kept as sweep row**. #57's 15° is the as-flown MSL label in the M2020 SDT table and conflicts with MSL's final 30°; InSight < 15° at 1–5 m (touchdown stability), MER < 15° at 3 m | Golombek et al. 2017 (InSight) §2.7; Anderson et al. 2003 ¶[4]; Golombek et al. 2012 p. 642, Table 3 p. 647, §2.3 pp. 649–650; Mustard et al. 2013 Table 8-1 p. 116 | audit R11 |
+
 **Not entered (wave R):** NASA "Mars Rover Photos" API status — research R2 saw HTTP 404, audit R2 saw 429/403;
 disputed and not needed (we use #51). Mars-Bench and BoulderNet boulder datasets — ML benchmarks, not used.
 MCS DDR V6.2 dust profiles — dated orbital observations only, not a climatology.
