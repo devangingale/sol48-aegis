@@ -216,6 +216,20 @@ def _indexed_crism_footprints() -> list[tuple[str, float, float, float, float]]:
     return rows
 
 
+def _longitude_interval_overlaps_tile(lon0: float, lon_half: float, west: float, east: float) -> bool:
+    """Return whether a query longitude interval intersects a tile, including wraps."""
+    q_lo, q_hi = lon0 - lon_half, lon0 + lon_half
+    return any(max(west + shift, q_lo) <= min(east + shift, q_hi)
+               for shift in (-360.0, 0.0, 360.0))
+
+
+def _crism_longitude_half_width(lat: float, radius_lat: float) -> float:
+    """Bound a spherical query disk in longitude, spanning all longitudes at a pole."""
+    if abs(lat) + radius_lat >= 90.0:
+        return 180.0
+    return min(180.0, radius_lat / max(math.cos(math.radians(lat)), 1e-9))
+
+
 def build_crism_vrts() -> dict[str, list[Path]]:
     """Build label-driven read-only VRTs for all locally downloaded CRISM bands."""
     from osgeo import gdal, osr
@@ -331,7 +345,7 @@ def crism_zone(lat: float, lon_east: float, radius_km: float) -> dict[str, Any]:
     # Candidate tiles are selected from their label-derived angular footprints.
     radius_lat = math.degrees(radius_km / MARS_RADIUS_KM)
     lon0 = lon_east % 360.0
-    lon_half = min(180.0, radius_lat / max(math.cos(math.radians(lat)), 1e-9))
+    lon_half = _crism_longitude_half_width(lat, radius_lat)
     lon_signed = (lon0 + 180.0) % 360.0 - 180.0
     missing = set()
     downloaded_ids = downloaded["D2300"]
@@ -355,7 +369,7 @@ def crism_zone(lat: float, lon_east: float, radius_km: float) -> dict[str, Any]:
         south, north = gt[3] + gt[5] * int(meta["LINES"]), gt[3]
         if south > lat + radius_lat or north < lat - radius_lat:
             continue
-        if any(west <= lon0 + shift + edge <= east for shift in (-360, 0, 360) for edge in (-lon_half, 0, lon_half)):
+        if _longitude_interval_overlaps_tile(lon0, lon_half, west, east):
             if all(stem in downloaded[b] for b in CRISM_BANDS):
                 candidates.append((stem, label, meta, gt))
     if not candidates:

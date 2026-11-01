@@ -50,10 +50,12 @@ def _rasterize_tanaka(shapefile: Path) -> np.ndarray:
         row = None; geom = None
 
     raster = gdal.GetDriverByName("MEM").Create("", GRID.cols, GRID.rows, 1, gdal.GDT_Int16)
-    raster.SetGeoTransform((0.0, GRID.res, 0.0, GRID.lat_top, 0.0, -GRID.res))
+    raster.SetGeoTransform((-180.0, GRID.res, 0.0, GRID.lat_top, 0.0, -GRID.res))
     raster.SetProjection(target_srs.ExportToWkt())
     gdal.RasterizeLayer(raster, [1], mem_layer, options=["ATTRIBUTE=unit_id"])
-    result = raster.GetRasterBand(1).ReadAsArray()
+    arr_180 = raster.GetRasterBand(1).ReadAsArray()
+    cols_half = GRID.cols // 2
+    result = np.concatenate((arr_180[:, cols_half:], arr_180[:, :cols_half]), axis=1)
     source = None; mem_ds = None; raster = None
     return result
 
