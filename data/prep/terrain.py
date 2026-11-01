@@ -32,6 +32,7 @@ def _gdal():
     from osgeo import gdal
 
     gdal.UseExceptions()
+    # Terrain's strip processing needs GDAL cache headroom; grid._gdal stays cache-neutral.
     gdal.SetCacheMax(256 * 1024 * 1024)
     return gdal
 

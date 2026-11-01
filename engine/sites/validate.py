@@ -121,7 +121,7 @@ def validate(sites: list[dict], grid_pct: np.ndarray, passed: np.ndarray,
     lat_bin_size = float(bins["lat_deg"])
     elev_bin_size = float(bins["elev_m"])
     elev = None
-    if "elevation_m" in sites and isinstance(sites["elevation_m"], np.ndarray):
+    if isinstance(sites, dict) and "elevation_m" in sites and isinstance(sites["elevation_m"], np.ndarray):
         elev = sites["elevation_m"]
     if elev is None:
         from data.prep.grid import read_layer
