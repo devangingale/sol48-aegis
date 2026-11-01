@@ -138,6 +138,7 @@ def _main() -> None:
         "pad_slope_max_deg": [15, 30],
     }
     for param, vals in params.items():
+        not_applicable = param in {"min_separation_km", "crism_mad_k", "pad_slope_max_deg"}
         if param in {"min_separation_km", "crism_mad_k", "pad_slope_max_deg"}:
             report = sweep(param, vals, lambda _p, _v: base_order, top_k=int(value(s, "top_k")), base_top_k=base_order)
             details = [{"value": v, "limitation": "fixed shortlist; parameter does not change current grid score"} for v in vals]
@@ -146,13 +147,20 @@ def _main() -> None:
             details = [{"value": v, "top_k_jaccard": j,
                         **validation_by_value.get((param, str(v)), {})}
                        for v, j in zip(vals, report.jaccard_vs_base)]
-        sweeps.append({**report.to_dict(), "details": details})
+        sweeps.append({**report.to_dict(),
+                       "sensitivity_scope": "not_applicable_on_fixed_shortlist" if not_applicable else "survivability_top_k",
+                       "details": details})
     assumptions = {}
     for k, setting in s.items():
         if setting.status != "team_assumption":
             continue
         matched = next((r for r in sweeps if r["param"] == k), None)
-        assumptions[k] = ("insensitive" if matched["insensitive"] else "sensitive") if matched else "not_swept"
+        if matched is None:
+            assumptions[k] = "not_swept"
+        elif matched["sensitivity_scope"] == "not_applicable_on_fixed_shortlist":
+            assumptions[k] = "not_applicable_on_fixed_shortlist"
+        else:
+            assumptions[k] = "insensitive" if matched["insensitive"] else "sensitive"
     payload = {"sweeps": sweeps, "team_assumptions": assumptions,
                "limitations": ["Grid itself is not recomputed; sweep uses a fixed shortlist.",
                                "min_separation_km does not alter scores on the fixed shortlist.",
