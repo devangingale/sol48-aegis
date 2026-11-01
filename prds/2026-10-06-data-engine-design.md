@@ -27,10 +27,11 @@ helps an astronaut plan and carry out a Marswalk safely while doing science. Our
    routes. Crew **drive a rover** from the habitat to a staging point, then **walk** where the rover
    cannot go. Each route has a safety rating, difficulty, hazards, science reach, abort options and a
    conditions forecast.
-4. **Serve** live routing (stretch goal, rev 3): a user places waypoints in the frontend and gets a
-   viable route back. Precomputed routes and abort maps cover the demo without it.
+4. **Serve** live routing (stretch goal, rev 3; rev 5: computed in the browser, §3c, §9c): a user places
+   waypoints in the frontend and gets a viable route back. Precomputed routes and abort maps cover the
+   demo without it.
 
-Data + Engine produces **data files and a routing API**. Map, 3D, charts and annotation UI are
+Data + Engine produces **data files, routing inputs and a reference router** (rev 5: no API server). Map, 3D, charts and annotation UI are
 Samruddhi's (`frontend/`); features and story are Archisa's (`features/`, `docs/`).
 
 **Pitch framing:** discovery ranks the whole planet; the deep dive goes where NASA has route-grade
@@ -70,7 +71,7 @@ pressurized-rover modelling unless a source is found; astrobiology habitability 
 | Routing | Cost-distance from each stop → pairwise cost table → best stop order; A* only for path extraction |
 | Science stops | Data-derived, each with a cited reason; CRISM added |
 | Extras | Return margin, comms line-of-sight, daylight window, seasonal dust per route |
-| Build | Precomputed static files **plus** a small Python routing API (FastAPI) — team-lead call |
+| Build | Precomputed static files **plus** a small Python routing API (FastAPI) — team-lead call. **Rev 5: static files only; routing runs in the browser (§3c, §9c)** |
 | Contingency | Precomputed abort maps; work without the API |
 | Raw data | `D:\NASA - P11\raw-data\<dataset>\` + `manifest.json` (URL, licence, fetch date, checksum) |
 | Python | `D:\NASA - P11\tools\gdal-env`; reproduced from `data/environment.yml` |
@@ -129,6 +130,8 @@ Evidence and numbers: `D:\NASA - P11\dryrun\PROBLEMS.md`.
 | Ice | 0–1 m vs 0–5 m changes the shortlist (top-10 Jaccard 0.54). Ice is a survivability input (water_shelter group), so this moves `score`. **Decided (Devang, 01/11/2026): 0–1 m primary, 0–5 m as a sweep row.** Reason: ice in the top metre is reachable by excavation; 1–5 m needs drilling, a heavier mission than the Marswalk framing. The 0–1 m layer also discriminates (6.6 % of ±50° cells within 100 km of ice vs 41.5 % for 0–5 m). Not chosen by validation (harness AUC 0.678 vs 0.687, inside the noise). The 1 m cut is `team_assumption` (no cited crew-excavation depth; it matches SWIM's top depth bin). The page shows the 0–5 m ranking next to the primary |
 | One variable per mechanism (approved by Devang 27/10) | Each survivability variable must stand for a distinct physical way the site affects the crew; a variable without one is reported in `evidence` only. Applied to every group: only `dust_p95` fails (Spearman 0.96 with `dust_mean` over passing cells; severe days are what `storm_frac` measures). Climate = `dust_mean` (deposition on arrays, suits and seals, `team_assumption`) + `storm_frac` (storm outages). Rule written and approved before it was scored, run once, result reported whatever it showed; no further dust changes |
 | Dose envelope | 700–950 Pa = −5,729 … −2,431 m MOLA (not "below −1 km"); ~68 % of passing cells are flagged (§10) |
+| Deep-dive zone (Devang, 01/11/2026) | The deep-dive zone is the **best-`score` zone that has rover surface imagery and a high-resolution DEM** (HiRISE/CTX), not the top-`score` zone outright. The top-`score` zone is reported next to it with the reason it was not chosen. Reason: the challenge asks for hyperlocal routes that avoid large rocks and suggests rover point-of-view imagery; both need HiRISE-scale data and a landed mission (in practice Jezero or Gale). §8 |
+| Routing in the browser (Devang, 01/11/2026) | **No routing server.** Route search, abort maps, weight-slider re-ranking (shortlist Monte Carlo) and ML scoring run in the user's browser (Web Workers / WebAssembly; ONNX Runtime Web for the ML model). The engine ships static inputs: per-zone elevation + hazard grids, the cost function as a written formula, trained model files, and **test vectors** (start, end → time, path) from a Python reference router; the browser router must reproduce them. Works offline. Replaces the FastAPI live route API (§9c). Heavy jobs (grid Monte Carlo, ML training, terrain tiles) stay offline. Hosting: static files only (Cloudflare R2/Pages free tier under evaluation) |
 
 ## 4. Architecture
 
@@ -150,7 +153,7 @@ engine/route/           LIBRARY: cost surfaces, cost-distance, path extraction, 
 engine/plan/            batch: stops, stop order, Pareto profiles, route cards → routes.geojson
 engine/abort/           cost-to-shelter + next-step rasters
 engine/conditions/      per-sol dust, dose, daylight for zone + routes
-engine/api/             FastAPI: live routing; calls engine/route
+engine/route/export     rev 5 (replaces engine/api): routing grids + cost formula + test vectors for the browser router
    ▼
 out/ (outside repo; tiny samples may go to assets/)
    sites.json  routes.geojson  conditions.json  abort/*.tif  layers/*.tif  sources.json
@@ -314,7 +317,8 @@ Two scores, computed the same way on different inputs:
   DRA 5.0 SP-2009-566 p. 6; Apollo 17 LRV precedent 9.4 km, press kit p. 113) does not shrink the
   reachable radius. Where a route goes beyond it, the rover-failure abort (§9b scenario b) fails
   and is flagged on the route card. Each zone also reports the share reachable **within** walk-back.
-- **Deep-dive zone:** the highest-`score` zone with HiRISE at the centre and at walking stops, and
+- **Deep-dive zone** (rev 5, §3c): the best-`score` zone **with rover surface imagery and a high-resolution
+  DEM**, reported next to the top-`score` zone; it needs HiRISE at the centre and at walking stops, and
   CTX along rover corridors (Human Exploration Zone DEM archive; index GALE-Lab/Mars_DEMs). CTX gaps
   fall back to the 200 m blend and are flagged per leg.
 
@@ -391,9 +395,17 @@ rover → habitat is assumed via orbital relay (`team_assumption`, stated on the
   lunar module will be approximately 9.4 kilometers … the distance the crew could safely walk back"
   (press kit p. 113, NTRS 20090012049).
   Mitigations (second rover, caches) are reported, not modelled.
-- Live routes with arbitrary staging points get their abort path computed by the API.
+- Live routes with arbitrary staging points get their abort path computed by the browser router (rev 5).
 
-### 9c. Live route API
+### 9c. Live route API — superseded in rev 5 by in-browser routing
+
+**Rev 5 (Devang, 01/11/2026):** the same requests are answered in the browser. The engine ships, per
+zone: elevation + hazard grids (coarse rover grid; HiRISE-scale grids around the walking legs), a
+metadata file with the cost formula and units, and test vectors from the Python reference router (same
+inputs → same time and path, within float tolerance). Frontend implements or embeds the search;
+the contract is the file format + test vectors (Decision-log entry). The original API design is kept
+below because its request fields and `viability` reasons still define what the browser router returns.
+
 
 - `POST /route` — body: ordered waypoints (lon/lat), mode (`rover+walk` | `walk`), profile
   (`safe` | `efficient` | `science` | `balanced`), sol. Returns GeoJSON route + route card +
@@ -451,7 +463,7 @@ from climatology", never "live". File: `conditions.json`.
 | `routes.geojson` | Frontend, features | **New — Decision-log entry** |
 | `conditions.json` | Features (dose-vs-date chart, forecasts) | **New — Decision-log entry** |
 | `abort/*.tif` | Frontend (safe way home) | **New — Decision-log entry** |
-| Routing API | Frontend (annotations → viable route) | **New — Decision-log entry + OpenAPI schema** |
+| Routing inputs + test vectors (rev 5; was Routing API) | Frontend (browser router) | **New — Decision-log entry: grid format, cost formula, test vectors** |
 | `layers/*.tif` (COG) | Frontend map layers | Format and grid agreed with Samruddhi before 14/11 |
 | `sources.json` | Archisa (project page citations) | Instrument, host, licence, third-party justification, layer correlations |
 | Walkthrough inputs (optional) | Frontend (3D) | Route polyline with elevation, camera path, DEM + orthoimage crop for the deep-dive zone — data side only |
@@ -483,7 +495,7 @@ our own MOLA/CTX/HiRISE data. Data + Engine supplies the inputs above; it does n
 
 ## 14. Cut order (first cut → last)
 
-1. Live route API → frontend uses precomputed routes + abort maps
+1. Live (in-browser) routing → frontend uses precomputed routes + abort maps
 2. Seasonal dust per route
 3. Daylight window
 4. Balanced route (keep Safe, Efficient, Science)
