@@ -26,3 +26,18 @@ def test_reason_at_names_each_failure_and_no_data():
     reason = reason_at(1 | 4, {"latitude": 55.0, "slope_p90_deg": np.nan}, settings)
     assert "latitude 55.0" in reason
     assert "slope_p90_463m no_data" in reason
+
+
+def test_roughness_above_limit_fails_roughness_veto():
+    settings = load_settings()
+    limit = value(settings, "roughness_max_m")
+    layers = {
+        "latitude": np.array([[0.0, 0.0]]),
+        "elevation_m": np.array([[0.0, 0.0]]),
+        "slope_p90_deg": np.array([[0.0, 0.0]]),
+        "roughness_m": np.array([[limit, limit + 0.1]]),
+    }
+    passed, fail_bits = apply_vetoes(layers, settings)
+    assert passed.tolist() == [[True, False]]
+    assert fail_bits[0, 0] == 0
+    assert fail_bits[0, 1] == 1 << 3

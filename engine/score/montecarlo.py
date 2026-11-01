@@ -43,28 +43,30 @@ def _groups(pcts: dict[str, np.ndarray], axis: str):
     return arrays, grouped, int(shape[0])
 
 
-def _rank_pct(scores: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _rank_pct(scores: np.ndarray, track_ranks: bool = True) -> tuple[np.ndarray, np.ndarray | None]:
     """Return percentile rank (higher score is better) and rank (1 is best)."""
-    n = scores.size
-    pct = np.full(n, np.nan, dtype=np.float32)
-    ranks = np.full(n, np.nan, dtype=np.float32)
+    pct = np.full(scores.size, np.nan, dtype=np.float32)
+    ranks = np.full(scores.size, np.nan, dtype=np.float32) if track_ranks else None
     valid = np.flatnonzero(np.isfinite(scores))
     m = valid.size
     if not m:
         return pct, ranks
     if m == 1:
         pct[valid[0]] = 100.0
-        ranks[valid[0]] = 1.0
+        if ranks is not None:
+            ranks[valid[0]] = 1.0
         return pct, ranks
     order = valid[np.argsort(scores[valid], kind="quicksort")]
     sorted_scores = scores[order]
     if np.any(sorted_scores[1:] == sorted_scores[:-1]):
         ascending_ranks = rankdata(sorted_scores, method="average")
-        ranks[order] = (m + 1.0 - ascending_ranks).astype(np.float32)
+        if ranks is not None:
+            ranks[order] = (m + 1.0 - ascending_ranks).astype(np.float32)
         pct[order] = (100.0 * (ascending_ranks - 1.0) / (m - 1)).astype(np.float32)
     else:
         ascending = np.arange(m, dtype=np.float32)
-        ranks[order] = m - ascending
+        if ranks is not None:
+            ranks[order] = m - ascending
         pct[order] = 100.0 * ascending / (m - 1)
     return pct, ranks
 
@@ -146,13 +148,14 @@ def run_mc(
         for start in range(0, n_items, chunk_items):
             stop = min(start + chunk_items, n_items)
             scores[start:stop] = _score_one(arrays, groups, group_names, group_weights, variable_weights, start, stop)
-        pct, ranks = _rank_pct(scores)
-        mean_pct_sum += np.nan_to_num(pct, nan=0.0, copy=False)
-        score_sum += np.nan_to_num(scores, nan=0.0, copy=False)
+        pct, ranks = _rank_pct(scores, track_ranks=full_ranks is not None)
+        mean_pct_sum += np.nan_to_num(pct, nan=0.0)
+        score_sum += np.nan_to_num(scores, nan=0.0)
         valid_ids = np.flatnonzero(np.isfinite(scores))
         if valid_ids.size:
             valid_scores = scores[valid_ids]
-            best_local = np.argpartition(valid_scores, -actual_k)[-actual_k:]
+            k = min(actual_k, valid_ids.size)
+            best_local = np.argpartition(valid_scores, -k)[-k:]
             best = valid_ids[best_local]
             top_count[best] += 1
         if full_ranks is not None:
@@ -175,7 +178,9 @@ def run_mc(
     means[~valid_any] = np.nan
     mean_score = (score_sum / n_runs).astype(np.float32)
     mean_score[~valid_any] = np.nan
-    return McResult(means, (top_count / n_runs).astype(np.float32), median_rank, rank_p5, rank_p95, mean_score)
+    p_top_k = (top_count / n_runs).astype(np.float32)
+    p_top_k[~valid_any] = 0.0
+    return McResult(means, p_top_k, median_rank, rank_p5, rank_p95, mean_score)
 
 
 def run_mc_grid(pcts: dict[str, np.ndarray], axis: str, n_runs: int, seed: int) -> np.ndarray:
