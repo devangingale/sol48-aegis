@@ -9,7 +9,8 @@ import re
 def forecast_for_dates(dates, swpc_rows, *, rad_dates=(), rad_solar=(), record_min=0., record_max=0.):
     """Map monthly SWPC values to dates; use an explicitly labelled 11-year analogue later."""
     by_month = {str(r["time-tag"]): r for r in swpc_rows}
-    history = {str(d)[:7]: float(v) for d, v in zip(rad_dates, rad_solar)}
+    history = {str(d)[:7]: float(v) for d, v in zip(rad_dates, rad_solar)
+               if v is not None and float(v) == float(v)}
     out = []
     for d in dates:
         d = d if isinstance(d, date) else date.fromisoformat(str(d)[:10])
@@ -31,7 +32,10 @@ def forecast_for_dates(dates, swpc_rows, *, rad_dates=(), rad_solar=(), record_m
             source_month = min(available, key=lambda key: abs((int(key[:4]) * 12 + int(key[5:])) -
                                                               (int(analogue_month[:4]) * 12 + int(analogue_month[5:])))) if available else None
             val = history[source_month] if source_month else (record_min + record_max) / 2
-            out.append({"date": d.isoformat(), "solar_index": val, "low": float(record_min), "high": float(record_max),
+            cycle_values = list(history.values())
+            out.append({"date": d.isoformat(), "solar_index": val,
+                        "low": min(cycle_values) if cycle_values else val,
+                        "high": max(cycle_values) if cycle_values else val,
                         "label": "cycle analogue, not a forecast", "source": "RAD-era record shifted by one ~11-year cycle"})
         else:
             raise ValueError(f"No solar forecast or RAD analogue available for {month}")

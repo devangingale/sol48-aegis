@@ -4,12 +4,20 @@ import pytest
 from engine.dose.forecast import forecast_for_dates
 
 
-def test_after_2030_is_cycle_analogue_with_record_wide_band():
+def test_after_2030_is_cycle_analogue_with_solar_index_band():
     result = forecast_for_dates([date(2031, 1, 1)], [{"time-tag": "2030-12", "predicted_ssn": 5}],
                                rad_dates=[date(2020, 1, 1)], rad_solar=[23.], record_min=1., record_max=200.)
     assert result[0]["solar_index"] == 23.
-    assert result[0]["low"] == 1. and result[0]["high"] == 200.
+    assert result[0]["low"] == 23. and result[0]["high"] == 23.
     assert result[0]["label"] == "cycle analogue, not a forecast"
+
+
+def test_cycle_analogue_bounds_remain_in_solar_index_units():
+    result = forecast_for_dates([date(2031, 1, 1)], [{"time-tag": "2030-12", "predicted_ssn": 5}],
+                               rad_dates=[date(2020, 1, 1), date(2020, 2, 1)],
+                               rad_solar=[23., 45.], record_min=1., record_max=200.)
+    assert result[0]["low"] == 23.
+    assert result[0]["high"] == 45.
 
 
 def test_swpc_msfc_crosscheck_reports_median_difference(tmp_path):

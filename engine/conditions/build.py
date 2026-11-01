@@ -20,6 +20,7 @@ from engine.dose.place import dose_at
 
 _PBS = ((.0071, 2.2353, 49.409), (.0057, 2.7543, 168.173), (.0039, 1.1177, 191.837),
         (.0037, 15.7866, 21.736), (.0021, 2.1354, 15.704), (.0020, 2.4694, 95.528), (.0018, 32.8493, 49.095))
+_DUST_ARCHIVE_CACHE = {}
 
 
 def _utc(d):
@@ -62,7 +63,7 @@ def mars_sol_date(datetime_utc) -> float:
 def daylight_hours(lat_deg, ls_deg):
     """Ideal geometric daylight duration in Mars hours for a sol."""
     lat, ls = math.radians(lat_deg), math.radians(ls_deg)
-    decl = math.asin(.42565 * math.sin(ls)) + math.radians(.25) * math.sin(ls)
+    decl = math.asin(math.sin(math.radians(25.1919)) * math.sin(ls))
     x = -math.tan(lat) * math.tan(decl)
     if x <= -1:
         return 24.0
@@ -71,33 +72,56 @@ def daylight_hours(lat_deg, ls_deg):
     return 24 * math.acos(x) / math.pi
 
 
-@lru_cache(maxsize=16)
-def _dust_bins(lat, lon_east, archive_name):
+def _nearest_longitude_index(longitudes, lon_east):
+    lons = np.asarray(longitudes, dtype=float)
+    delta = np.abs((lons - float(lon_east) + 180.) % 360. - 180.)
+    return int(np.argmin(delta))
+
+
+def _dust_archive_files(archive_name):
     root = Path(archive_name)
     if not root.is_file():
         raise FileNotFoundError(root)
-    collected = {i: [] for i in range(0, 360, 15)}
-    with tarfile.open(root, "r:gz") as archive, tempfile.TemporaryDirectory() as tmp:
+    stat = root.stat()
+    key = (str(root.resolve()), stat.st_size, stat.st_mtime_ns)
+    if key in _DUST_ARCHIVE_CACHE:
+        return _DUST_ARCHIVE_CACHE[key]
+    cache_base = settings.paths().out / ".cache"
+    cache_base.mkdir(parents=True, exist_ok=True)
+    temporary = tempfile.TemporaryDirectory(prefix="aegis-dust-", dir=cache_base)
+    tmp = Path(temporary.name)
+    paths = []
+    with tarfile.open(root, "r:gz") as archive:
         for member in archive.getmembers():
             match = re.search(r"MY(\d+)_", member.name)
-            if not match or not (25 <= int(match.group(1)) <= 36):
+            if not match or not (25 <= int(match.group(1)) <= 36) or not member.isfile():
                 continue
             f = archive.extractfile(member)
             if f is None:
                 continue
-            path = Path(tmp) / Path(member.name).name
+            path = tmp / Path(member.name).name
             path.write_bytes(f.read())
-            with xr.open_dataset(path) as ds:
-                lons = np.asarray(ds.longitude.values)
-                lon = ((lon_east + 180) % 360) - 180
-                li = int(np.argmin(np.abs(lons - lon)))
-                lai = int(np.argmin(np.abs(np.asarray(ds.latitude.values) - lat)))
-                lsvals = np.asarray(ds["Ls"].values)
-                bins = (lsvals % 360 // 15 * 15).astype(int)
-                cell = np.asarray(ds["cdodtot"].isel(latitude=lai, longitude=li).values)
-                for b in collected:
-                    vals = cell[bins == b]
-                    collected[b].extend(vals[np.isfinite(vals)].tolist())
+            paths.append(path)
+    _DUST_ARCHIVE_CACHE[key] = (temporary, tuple(paths))
+    return _DUST_ARCHIVE_CACHE[key]
+
+
+@lru_cache(maxsize=16)
+def _dust_bins(lat, lon_east, archive_name):
+    root = Path(archive_name)
+    _, paths = _dust_archive_files(archive_name)
+    collected = {i: [] for i in range(0, 360, 15)}
+    for path in paths:
+        with xr.open_dataset(path) as ds:
+            lons = np.asarray(ds.longitude.values)
+            li = _nearest_longitude_index(lons, lon_east)
+            lai = int(np.argmin(np.abs(np.asarray(ds.latitude.values) - lat)))
+            lsvals = np.asarray(ds["Ls"].values)
+            bins = (lsvals % 360 // 15 * 15).astype(int)
+            cell = np.asarray(ds["cdodtot"].isel(latitude=lai, longitude=li).values)
+            for b in collected:
+                vals = cell[bins == b]
+                collected[b].extend(vals[np.isfinite(vals)].tolist())
     return {b: (np.asarray(v, dtype=float)) for b, v in collected.items()}
 
 
@@ -116,18 +140,51 @@ def _read_rdr_context(root):
     found = []
     for label in Path(root).rglob("*.LBL"):
         text = label.read_text(encoding="ascii", errors="ignore")
-        for match in re.finditer(r"\^OBS\d+_TOT_DOSE_E_ELEMENT\s*=\s*\(\s*\"([^\"]+)\",\s*(\d+)", text):
-            data_path = label.parent / match.group(1)
+        for match in re.finditer(r"\^OBS(\d+)_TOT_DOSE_E_ELEMENT\s*=\s*\(\s*\"([^\"]+)\",\s*(\d+)", text):
+            observation_index = int(match.group(1))
+            data_path = label.parent / match.group(2)
             if not data_path.exists():
                 continue
-            offset = int(match.group(2)) - 1
+            offset = int(match.group(3)) - 1
             val = float(data_path.read_bytes()[offset:offset + 7].strip())
             start = re.search(r"START_TIME\s*=\s*(?:\"([^\"]+)\"|([^\s]+))", text)
-            found.append({"value_ugy_h": val, "observation_time": (start.group(1) or start.group(2)) if start else None,
+            per_obs = re.search(rf"OBS{observation_index:03d}_START_TIME\s*=\s*(?:\"([^\"]+)\"|([^\s]+))", text)
+            obs_time = (per_obs.group(1) or per_obs.group(2)) if per_obs else ((start.group(1) or start.group(2)) if start else None)
+            found.append({"value_ugy_h": val, "observation_time": obs_time, "observation_index": observation_index,
                           "label": "RAD detector E absorbed dose rate", "source": "MSL RAD RDR DOSIMETRY_TOTAL_DOSE_E"})
     if not found:
         return None
-    return max(found, key=lambda row: row.get("observation_time") or "")
+    return max(found, key=lambda row: (row.get("observation_time") or "", row.get("observation_index", -1)))
+
+
+def _condition_solar_inputs(model, omni, forecast, sols):
+    """Prepend observed solar history and align forecast bounds to condition dates."""
+    if not sols:
+        return [], np.asarray([]), (np.asarray([]), np.asarray([])), 0
+    monthly = {f["date"][:7]: f for f in forecast}
+    observed = {_utc(datetime(d.year, d.month, d.day)).date(): float(v)
+                for d, v in zip(omni[0], omni[1]) if np.isfinite(v) and v < 999}
+    start = sols[0]
+    history_start = start - timedelta(days=model.lag_days + 13)
+    history_dates = []
+    current = history_start
+    while current < start:
+        history_dates.append(current)
+        current += timedelta(days=1)
+    dates = history_dates + list(sols)
+    values, lows, highs = [], [], []
+    for d in dates:
+        actual = observed.get(d.date()) if d < start else None
+        if actual is not None:
+            values.append(actual)
+            lows.append(actual)
+            highs.append(actual)
+        else:
+            record = monthly[d.strftime("%Y-%m")]
+            values.append(float(record["solar_index"]))
+            lows.append(float(record["low"]))
+            highs.append(float(record["high"]))
+    return dates, np.asarray(values), (np.asarray(lows), np.asarray(highs)), len(history_dates)
 
 
 def conditions(site_name, lat, lon_east, z_m, start_date, n_sols):
@@ -147,30 +204,35 @@ def conditions(site_name, lat, lon_east, z_m, start_date, n_sols):
     swpc = json.loads(swpc_path.read_text(encoding="utf-8"))
     msfc_crosscheck = compare_msfc(swpc, p.raw / "solar_forecast" / "msfc_oct2026ssn-prd.txt",
                                    p.raw / "solar_forecast" / "msfc_oct2026f10-prd.txt")
-    solar_months = [date(d.year, d.month, 1) for d in sols]
+    history_start = sols[0] - timedelta(days=model.lag_days + 13)
+    first_history_month = history_start.strftime("%Y-%m")
+    last_month = sols[-1].strftime("%Y-%m")
+    solar_months = [date.fromisoformat(row["time-tag"] + "-01") for row in swpc
+                    if first_history_month <= row["time-tag"] <= last_month]
+    solar_months.extend(date(d.year, d.month, 1) for d in sols
+                        if date(d.year, d.month, 1) not in solar_months)
     forecast = forecast_for_dates(solar_months, swpc, rad_dates=solar_dates, rad_solar=solar_values,
                                   record_min=model.record_min, record_max=model.record_max)
-    # daily series for model lag must include prior forecast months
+    model_dates, solar, solar_bounds, history_count = _condition_solar_inputs(model, omni, forecast, sols)
+    dose_all, dlo_all, dhi_all = model.predict(model_dates, solar, solar_bounds=solar_bounds)
+    dose, dlo, dhi = dose_all[history_count:], dlo_all[history_count:], dhi_all[history_count:]
     monthly = {f["date"][:7]: f for f in forecast}
-    solar = [monthly[d.strftime("%Y-%m")]["solar_index"] for d in sols]
-    dose, dlo, dhi = model.predict(sols, solar)
     per_sol = []
     for i, d in enumerate(sols):
         ls = mars_ls(d)
         dust = dust_by_ls(lat, lon_east, ls)
         # Place scaling is applied to the modeled Gale solar response; outside-envelope uncertainty expands.
-        elev_scale, outside = dose_at(z_m, 267.17, -.13, 840., -4400., 10800., (700., 950.))
-        elevation_delta = elev_scale - 267.17
+        dose_d0 = get("dose_d0")
+        elev_scale, outside = dose_at(z_m, dose_d0, get("dose_kappa"), get("dose_p0_pa"),
+                                      get("z_gale_m"), get("scale_height_m"), get("dose_p_valid"))
+        elevation_delta = elev_scale - dose_d0
         mean, lo, hi = float(dose[i] + elevation_delta), float(dlo[i] + elevation_delta), float(dhi[i] + elevation_delta)
         f = monthly[d.strftime("%Y-%m")]
-        if f["label"] == "forecast":
-            solar_spread = abs(model.slope) * max(abs(f["solar_index"] - f["low"]), abs(f["high"] - f["solar_index"]))
-            lo, hi = lo - solar_spread, hi + solar_spread
-        else:
+        if f["label"] != "forecast":
             # The analogue's dose band spans the complete RAD era, by design.
             lo, hi = model.record_min + elevation_delta, model.record_max + elevation_delta
         if outside:
-            width = max(mean - lo, hi - mean, 16.29)
+            width = max(mean - lo, hi - mean, 1.96 * model.residual_sd)
             lo, hi = mean - 2 * width, mean + 2 * width
         per_sol.append({"date": d.isoformat(), "ls": ls, "daylight_h": daylight_hours(lat, ls), "dust_tau": dust,
                         "dose_ugy_day": {"mean": mean, "lo": lo, "hi": hi, "source": "MSL RAD + OMNI solar model; pressure-scaled from Gale"},

@@ -16,6 +16,14 @@ def _as_date(value):
     return date.fromisoformat(str(value)[:10])
 
 
+def _as_datetime(value):
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day)
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
 def load_rad(path):
     """Load RAD filtered detector-E dose, averaged by UTC day, in µGy/day."""
     daily = {}
@@ -61,6 +69,11 @@ def _smooth(values):
     return np.convolve(padded, np.ones(27) / 27, mode="valid")
 
 
+def ugy_day_to_mgy_sol(value):
+    """Convert an Earth-day dose rate to accumulated dose per 1.02749125-day Mars sol."""
+    return float(value) * 1.02749125 / 1000.
+
+
 @dataclass
 class DoseModel:
     intercept: float
@@ -74,18 +87,42 @@ class DoseModel:
     record_max: float
     index_name: str = "sunspot"
 
-    def predict(self, dates, solar_index):
-        dates = np.asarray([_as_date(d) for d in dates], dtype=object)
+    def predict(self, dates, solar_index, solar_bounds=None):
+        """Predict dose at dates; solar_bounds is a pair of lower/upper index arrays."""
+        dates = np.asarray([_as_datetime(d) for d in dates], dtype=object)
         x = np.asarray(solar_index, dtype=float)
         if len(x) != len(dates):
             raise ValueError("dates and solar_index must have equal lengths")
+        if not len(dates):
+            empty = np.asarray([], dtype=float)
+            return empty, empty, empty
         order = np.argsort(dates)
         inv = np.argsort(order)
-        xs = _smooth(x[order])
-        # Shift the index later: dose at t responds to solar activity at t-lag.
-        xs = np.interp(np.arange(len(xs)) - self.lag_days, np.arange(len(xs)), xs, left=xs[0], right=xs[-1])
-        mean = self.intercept + self.slope * xs[inv]
-        return mean, mean - 1.96 * self.residual_sd, mean + 1.96 * self.residual_sd
+        ordered_dates = dates[order]
+        seconds = np.asarray([d.timestamp() for d in ordered_dates], dtype=float)
+        daily_seconds = np.arange(seconds[0] // 86400 * 86400, seconds[-1] + 86400, 86400, dtype=float)
+
+        def lagged(values):
+            values = np.asarray(values, dtype=float)[order]
+            finite = np.isfinite(values)
+            if not np.any(finite):
+                return np.full(len(seconds), np.nan)
+            daily = np.interp(daily_seconds, seconds[finite], values[finite])
+            smoothed = _smooth(daily)
+            # Dose at t responds to solar activity at t-lag_days (calendar days).
+            return np.interp(seconds - self.lag_days * 86400, daily_seconds, smoothed,
+                             left=smoothed[0], right=smoothed[-1])[inv]
+
+        xs = lagged(x)
+        mean = self.intercept + self.slope * xs
+        forecast_spread = np.zeros(len(mean), dtype=float)
+        if solar_bounds is not None:
+            low_x = lagged(solar_bounds[0])
+            high_x = lagged(solar_bounds[1])
+            forecast_spread = np.maximum(np.abs(self.slope * (low_x - xs)),
+                                          np.abs(self.slope * (high_x - xs)))
+        band = 1.96 * self.residual_sd + forecast_spread
+        return mean, mean - band, mean + band
 
 
 def fit_dose(rad, omni, lags_days=range(0, 361, 30), solar_index="sunspot") -> DoseModel:

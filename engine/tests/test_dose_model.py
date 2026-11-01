@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 
 import numpy as np
+import pytest
 
 from engine.dose.model import fit_dose
 
@@ -40,3 +41,33 @@ def test_dose_at_reference_and_elevation():
     sea, _ = dose_at(0, 267.17, -.13, 840, -4400, 10800, (700, 950))
     assert abs(gale - 267.17) < 1e-6 and not out
     assert abs((sea - gale) - 36.5) <= 1.0
+
+
+def test_predict_lag_uses_calendar_days_for_mars_sols():
+    from engine.dose.model import DoseModel
+
+    model = DoseModel(intercept=0, slope=1, lag_days=2, residual_sd=0, heldout_rmse=0,
+                      constant_rmse=0, mean_dose=0, record_min=0, record_max=0)
+    dates = [date(2020, 1, 1) + timedelta(days=round(i * 1.02749125)) for i in range(90)]
+    solar = [float((d - dates[0]).days * 10) for d in dates]
+    means, _, _ = model.predict(dates, solar)
+    target = 60
+    expected = (dates[target] - dates[0]).days * 10 - 20
+    assert means[target] == pytest.approx(expected, abs=.1)
+
+
+def test_predict_includes_supplied_forecast_spread():
+    from engine.dose.model import DoseModel
+
+    model = DoseModel(intercept=100, slope=-2, lag_days=0, residual_sd=3, heldout_rmse=0,
+                      constant_rmse=0, mean_dose=100, record_min=1, record_max=200)
+    mean, lo, hi = model.predict([date(2020, 1, 1)], [50], solar_bounds=([40], [60]))
+    assert mean[0] == pytest.approx(0)
+    assert hi[0] - mean[0] > 1.96 * model.residual_sd
+    assert mean[0] - lo[0] == pytest.approx(hi[0] - mean[0])
+
+
+def test_earth_day_dose_rate_converts_to_mars_sol_accumulation():
+    from engine.dose.model import ugy_day_to_mgy_sol
+
+    assert ugy_day_to_mgy_sol(266.527) == pytest.approx(0.27385, abs=0.00001)
