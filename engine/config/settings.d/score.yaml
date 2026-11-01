@@ -1,0 +1,6 @@
+mc_chunk_items:
+  value: 262144
+  unit: cells
+  baseline: Monte Carlo score calculation chunk
+  source: team_assumption
+  status: team_assumption
