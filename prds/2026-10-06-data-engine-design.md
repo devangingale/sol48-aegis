@@ -4,7 +4,8 @@ Owner: Devang (`data/`, `engine/`). Status: **approved, rev 4**, 18/10/2026 (app
 lead engineer, by Devang's delegation; Decision-log entries in `AGENTS.md` still need a human)
 (rev 2 06/10/2026; rev 3 17/10/2026 applies the citation audits and Devang's 17/10 decisions — see
 §3a; rev 4 applies the 18/10 spec review — see §3b; rev 5, 27/10/2026, applies the data dry-run
-findings — see §3c and `D:\NASA - P11\dryrun\PROBLEMS.md`).
+findings — see §3c and `D:\NASA - P11\dryrun\PROBLEMS.md`; rev 5.1, 01/11/2026, folds in the audited
+wave-R research — §3c last rows, key numbers #51–85).
 Build window 14–15/11/2026. Before then: downloads, sample inspection, research and contract
 documents only — no pipeline outputs, no ranking engine.
 
@@ -132,6 +133,9 @@ Evidence and numbers: `D:\NASA - P11\dryrun\PROBLEMS.md`.
 | Dose envelope | 700–950 Pa = −5,729 … −2,431 m MOLA (not "below −1 km"); ~68 % of passing cells are flagged (§10) |
 | Deep-dive zone (Devang, 01/11/2026) | The deep-dive zone is the **best-`score` zone that has rover surface imagery and a high-resolution DEM** (HiRISE/CTX), not the top-`score` zone outright. The top-`score` zone is reported next to it with the reason it was not chosen. Reason: the challenge asks for hyperlocal routes that avoid large rocks and suggests rover point-of-view imagery; both need HiRISE-scale data and a landed mission (in practice Jezero or Gale). §8 |
 | Routing in the browser (Devang, 01/11/2026) | **No routing server.** Route search, abort maps, weight-slider re-ranking (shortlist Monte Carlo) and ML scoring run in the user's browser (Web Workers / WebAssembly; ONNX Runtime Web for the ML model). The engine ships static inputs: per-zone elevation + hazard grids, the cost function as a written formula, trained model files, and **test vectors** (start, end → time, path) from a Python reference router; the browser router must reproduce them. Works offline. Replaces the FastAPI live route API (§9c). Heavy jobs (grid Monte Carlo, ML training, terrain tiles) stay offline. Hosting: static files only (Cloudflare R2/Pages free tier under evaluation) |
+| Wave-R research (rev 5.1, 01/11/2026) | Seven research reports (rover imagery, rocks, suit walking, rover, conditions, landed sites, NASA-hosted alternatives), each re-checked by an independent citation audit; only audited values enter the register (key numbers #51–85). Changes here: §9 walker anchors and rock layer, §9a LRV energy and speeds, §9d rover imagery (new), §10 recent RAD source, §11 conditions sources, §16. No Mars suited walking law, crew-rover energy model or suited rock threshold exists in the sources checked — those stay `team_assumption` |
+| Data use under the Space Apps terms (read 01/11/2026) | Non-NASA data and code are allowed if freely public or OSI-licensed; every licence is listed in the submission and **every** source cited, even open ones. Data from NASA or other space agencies is not "third-party". So SWIM (needs a stated licence — open item §16), Montabone (CC BY-SA 3.0: attribution + share-alike on derived layers), Zenodo RAD dose (CC BY 4.0), MOLA–HRSC blend (CC BY-SA 3.0 IGO) and Langlais (CC BY 4.0) all stay. `sources.json` carries licence + citation per layer |
+| Landed sites (rev 5.1) | Re-sourced to one planetocentric frame, east 0–360° (key numbers #81). Perseverance = PDS PLACES 18.444627° N, 77.450886° E; Curiosity −4.5896°, 137.4417° E; Pathfinder uses the USGS map-tie 19.17° N, 326.79° E. Closes the audit-A frame item (§16) |
 
 ## 4. Architecture
 
@@ -337,6 +341,15 @@ Two scores, computed the same way on different inputs:
      `team_assumption` for Mars gravity and suits — audit B found no citable suit/partial-gravity
      metabolic-cost equation. Walking slope limit 20°: "Walking up/down/across a slope of up to 20°"
      (xEVA ConOps, NTRS 20200001071 p. 6).
+     Rev 5.1 (research R4, audited): still no Mars suited signed-slope law or EVA work-rate cap in NASA
+     sources (#60). Anchors shown next to the placeholder: lunar suited level walking 3.0 km/h (#61),
+     Apollo 15 short-distance speeds 1.1–2.2 km/h (#62), suited uphill metabolic data at 20–30 % grade
+     (#63). Minetti 2002 (Earth, unsuited) may be used for the slope **shape** only, with its flat-ground
+     offset stated (#65). The 20° limit and any speed stay `team_assumption` for Mars.
+   - **Rocks** (rev 5.1, research R3): rock hazard cells come from shadow-based detection (MBARS) on
+     HiRISE RED images, rasterised to 1 m and buffered; reliable above ~1.5 m (#58). Slope/roughness
+     from the DEM is a separate penalty. No suited-crew rock threshold exists (#59): the size that
+     blocks walking is `team_assumption`. Gale's published rock abundance (#56) is a cross-check.
    Cells over a mode's limits are impassable for that mode.
 4. **Cost table:** one cost-distance search from the pad and from each stop (≤ 9 searches per
    mode), giving pairwise costs and staging points (last rover-reachable cell before each stop).
@@ -355,9 +368,13 @@ Two scores, computed the same way on different inputs:
   considered"; daylight-only operations, 6–8 h on Mars.
 - Daily energy = battery capacity + array area × efficiency × surface insolation (latitude, season,
   dust optical depth). Cited anchors: Apollo LRV two 36 V × 121 Ah silver-zinc batteries ≈ 8.7 kWh
-  (NSSDC); LRV limits 25° moving slope, 0.30 m step, 16 km/h (Apollo 17 press kit); MER array dust
-  loss ~0.2 %/sol (DRA 5.0 p. 61). Wh/km by slope and modern battery/array sizes were **not**
-  found in a primary source (audit B) — `team_assumption`, swept in §15.
+  (NSSDC); LRV limits 25° moving slope, 0.305 m step (Apollo 17 press kit printed p. 69); MER array
+  dust loss ~0.2 %/sol (DRA 5.0 p. 61). **Speed (rev 5.1):** Apollo maxima were 13 km/h (A15) and
+  17 km/h (A16) (#68); our 16 km/h cap is a design choice, `team_assumption`. **Energy anchor (rev
+  5.1, research R5):** LRV drive-only 1.64–2.1 Ah/km ≈ 59–76 Wh/km at 36 V on the Moon (#66) — use the
+  drive-only rates, not total Ah ÷ km, which include auxiliary loads. DRA 5.0 Addendum reserves ~1.5 kWe
+  for rover charging (#71). Wh/km by slope on Mars, crew-rover range per sol and modern battery/array
+  sizes were **not** found in a primary source (audit B, audit R5, #72) — `team_assumption`, swept in §15.
 - Output per route: energy used vs available; range margin by season.
 - Resolved: DRA 5.0 (p. 42) evaluated PV/battery, PV/battery + DIPS and fuel-cell power for its
   rovers; the claim that NASA never considers solar is false. Our rover is unpressurized either way.
@@ -419,6 +436,16 @@ below because its request fields and `viability` reasons still define what the b
   **before 14/11**, so the frontend can build against fixtures in parallel.
 - Hosting: local during the demo by default; any hosted option must be free tier (open item).
 
+### 9d. Rover point-of-view imagery (rev 5.1, research R2)
+
+- **Images:** JPL raw-image feed, no key (#51). Raw images are not copyrighted (#55); credits shown as
+  given in the feed.
+- **Where each image was taken:** join the image's mission + sol + site + drive to the PDS PLACES
+  localisations (#52–53). MMGIS `*_waypoints_current.json` holds only the latest position, so it is a
+  "rover is here now" marker, not a traverse (#54).
+- **Engine output:** a build-time snapshot per deep-dive zone — image URL, credit, sol, position, camera —
+  so the page works offline; no live calls at demo time.
+
 ## 10. Radiation dose model
 
 - **By date:** fit RAD dose rate at Gale vs solar activity on the RAD record (Zenodo 20536564,
@@ -427,6 +454,11 @@ below because its request fields and `viability` reasons still define what the b
   299–304) from NASA OMNIWeb `omni_01_av.dat` (GSFC SPDF). Start with a simple regression; keep a
   more complex model only if it beats it on a held-out period. Test a time lag between solar
   activity and dose (GCR modulation lags the solar cycle).
+- **Recent value (rev 5.1, research R6):** the Zenodo record ends 14/09/2024; the newest Gale value
+  comes from PDS MSL RAD RDR, `DOSIMETRY_TOTAL_DOSE_E` in µGy/h with its observation time (to Sol 4,843,
+  #75), labelled "RAD detector E absorbed dose rate". Never compared directly with crew limits in mSv
+  (#77). Historical reference: 0.21 ± 0.05 mGy/sol absorbed, 0.66 ± 0.10 mSv/sol dose equivalent
+  (Kim et al. 2014, #76).
 - **Future dates:** NOAA SWPC Cycle 25 prediction (`predicted-solar-cycle.json`, monthly, with
   25/75 % and high/low bounds; fields in key numbers #45). Output: dose vs date with an
   uncertainty band that includes forecast uncertainty.
@@ -454,6 +486,12 @@ below because its request fields and `viability` reasons still define what the b
 Per sol for the deep-dive zone and each route: dust optical depth (climatology by Ls), estimated
 dose, daylight hours (sol → Ls and sun elevation per Allison & McEwen 2000). Labelled "forecast
 from climatology", never "live". File: `conditions.json`.
+
+Rev 5.1 (research R6, audited): no operational Mars dust forecast exists (#80), so dust stays
+Montabone climatology. Solar-event context comes from NASA DONKI, cached at build time with its retrieval time
+and shown stale when old (#78; it returned 503/429 on 01/11). Surface weather archives end in 2019–2025 (#79)
+and are not shown as current. Daylight is computed offline (Mars24 / Allison & McEwen 2000). Every value carries
+source, observation time and retrieval time.
 
 ## 12. Outputs and handoff
 
@@ -554,19 +592,21 @@ our own MOLA/CTX/HiRISE data. Data + Engine supplies the inputs above; it does n
 | ~~No cited dust → surface insolation model~~ | — | Closed 18/10: Appelbaum & Flood 1990 (research D, audit D); key numbers #32–39 |
 | ~~No pad-scale rock-abundance product~~ | — | Closed 18/10: none public (research E, audit E confirmed absent); HiRISE inspection protocol (§6); key numbers #40–44. Table 3 "≤0.55 m" is a typesetting inversion; §2.4 gives "taller than 0.55 m" |
 | ~~THEMIS download timed out~~ | — | Closed 17/10: TES TI globally; THEMIS only at the deep-dive zone |
-| SWIM product page states no licence | Redistribution | Ask PSI before redistributing derived layers |
 | Regional slope/roughness thresholds do not exist at the MOLA baseline (audit A) | Vetoes rest on assumptions | `team_assumption` + sensitivity sweep (§15); landing-scale check at pad |
 | Research agents fabricated quotes and locators (audits A, B) | Wrong citations on the page | Only audited values enter the key-numbers register; everything else `team_assumption` |
 | ML learns the 2015 proposers' bias | Misleading "discovery" | Second opinion only; bias stated; never in `score` |
 | Reachable radius may be far below 100 km | Small routable area | Report it honestly; it is a real planning finding |
-| No cited Mars suit walking-cost model yet | Route costs | Research; else Tobler labelled `team_assumption` |
-| Rover traverse limits and energy parameters not sourced | Rover legs | Research; label anything unsourced |
+| No cited Mars suit walking-cost model | Route costs | Researched 01/11 (R4, audited): none exists; Tobler stays `team_assumption` with lunar/Earth anchors (#60–65, §9) |
+| Rover energy parameters for Mars not sourced | Rover legs | Researched 01/11 (R5, audited): LRV anchors only (#66–71); Mars values `team_assumption` (#72) |
+| Pad slope: #5 (< 30° at 2–5 m) vs Mars 2020 SDT Table 8-1 (< 15° at 2–5 m, #57) | Pad veto | Re-open both sources and resolve before the pad check is built |
+| SWIM licence unstated; Space Apps terms require a stated public or OSI licence for non-NASA data | Ice layer eligibility | Ask PSI, or show SWIM as a cited reference without redistributing tiles |
+| Space Apps FAQ: "Teams are not allowed to begin working on the challenges prior to the hackathon." | Pre-event work since 01/11 | **Devang / team decide** (check with the Local Lead); recorded 01/11 |
 | CTX coverage across a zone is patchy | Rover-leg accuracy | Fallback to 200 m blend, flagged per leg |
 | Zone grids ~100 M cells at 20 m | Memory/time | Rover grid at 50–100 m; HiRISE only around pad and stops |
 | Dose by place rests on one site; linear κ invalid far from Gale's pressure (audit C) | Protection accuracy | Envelope flag + widened band; transport tables only if ranking-relevant |
-| Future solar activity needs a forecast | Dose-vs-date chart | NOAA SWPC Cycle 25 (MSFC frozen since 2017) |
-| Official judging guide unreadable by fetch (JS page) | Data-policy rationale | Devang to check it in a browser |
-| Landed-site rows mix coordinate frames (audit A) | Validation points off by 0.1–0.3° | Re-source to one planetocentric frame before 14/11 |
+| Future solar activity needs a forecast | Dose-vs-date chart | NOAA SWPC Cycle 25; NASA MSFC publishes monthly forecasts too (Oct 2026 files, #84 — the old "frozen since 2017" note was wrong) as a cross-check |
+| Official judging guide unreadable by fetch (JS page) | Data-policy rationale | Terms + FAQ read 01/11 in a browser (`D:\NASA - P11\staging\spaceapps-2026-challenge\rules-2026-11-01.md`); the judging guide is published 13/11 |
+| ~~Landed-site rows mix coordinate frames (audit A)~~ | — | Closed 01/11: one planetocentric frame (#81, §3c); Perseverance corrected to PDS PLACES |
 | ~~Dry-run plain AUC below the 0.70 target (rev 5)~~ | — | Closed 27/10: dust revisited once under a pre-approved rule (no change); miss accepted and reported with its interval and the dust finding (§3c) |
 | ~~Ice depth 0–1 m vs 0–5 m changes the shortlist (rev 5)~~ | — | Closed 01/11: Devang chose 0–1 m primary, 0–5 m as a sweep row (§3c) |
 | `git fetch` → "Repository not found" (06/10/2026) | Cannot push or open PRs | Devang to check repo name, visibility and credentials |

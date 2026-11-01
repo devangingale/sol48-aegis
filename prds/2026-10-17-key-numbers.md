@@ -118,6 +118,102 @@ Note on #6/#7: Table 3 prints "at least one ≤0.55 m high rock" — a typesetti
 source; Golombek et al. 2012 Mars Journal 7:1–22 — UNREACHABLE. Audit E's own "Jezero thermal rock
 abundance 12–18 %" cites atmospheric papers and is not used.
 
+## Wave R research (added 01/11/2026)
+
+Reports `D:\NASA - P11\orchestration\out\research-R{2,3,4,5,6,8,10}-*.md`; each checked by an independent
+citation audit (`audit-R*.md`, same folder). **audit Rn** = confirmed there; the audit's must-fix corrections
+(values, page numbers, titles) are already applied below. Lunar, Earth and robotic values are precedents and stay
+`team_assumption` when used for Mars crews.
+
+### Rover imagery and positions (R2)
+
+| # | Quantity | Value | Source | Check |
+|---|---|---|---|---|
+| 51 | Raw-image feed | `https://mars.nasa.gov/rss/api/?feed=raw_images&category={mars2020\|msl}&feedtype=json`; no key; no published quota; fields include sol, site, drive, credit | JPL raw-image API (requests 01/11/2026) | coord re-test + audit R2 |
+| 52 | Rover positions | M2020: PDS PLACES `best_interp.csv` (pds-geosciences.wustl.edu, `mars2020_rover_places/data_localizations/`); MSL: PDS PLACES `localized_interp.csv` (planetarydata.jpl.nasa.gov, `msl_places/data_localizations/`); M2020 rows carry planetocentric **and** planetodetic latitude | PDS PLACES bundles + SIS | audit R2 |
+| 53 | Image ↔ position join | mission + `sol` + `site` + `drive` | PLACES SIS; raw-image API fields | audit R2 |
+| 54 | MMGIS `*_waypoints_current.json` | **one feature = latest rover position only**, not a traverse; traverses come from PLACES | mars.nasa.gov/mmgis-maps (M20, MSL) | coord re-test + audit R2 |
+| 55 | Raw-image use | "Raw images from NASA are not copyrighted." | NASA Raw Images FAQ | coord + audit R2 |
+
+### Rocks (R3)
+
+| # | Quantity | Value | Source | Check |
+|---|---|---|---|---|
+| 56 | Gale ellipse HiRISE rock abundance | mean 5.8 ± 1.4 %, max 15 % (second fit 3.9 ± 3.0 %); 450 m cells sampled every 150 m | Golombek et al. 2012, Table 13 p. 683; §9.4.3 p. 691; Fig. 9 p. 690 | audit R3 |
+| 57 | MSL as-flown EDL terrain constraints | slope < 2° at 2–10 km; < 15° at 2–5 m; rocks < 0.55 m — robotic precedent. **Conflicts with #5 (< 30° at 2–5 m): resolve before either is used as a pad veto** | Mars 2020 SDT report, Table 8-1, p. 116 | audit R3 |
+| 58 | Shadow-based rock detection (MBARS) | HiRISE ≤ ~25 cm/px; boulders > 1.5 m cast detectable shadows at most incidence angles; 90 % / 76 % detection in two test images; manual calibration band 1.5–2.5 m | Hood et al. 2022 (MBARS), §2.1, §4.2, §4; code DOI 10.5281/zenodo.6902208 | audit R3 |
+| 59 | Suited-crew rock/obstacle threshold | **NOT FOUND** → `team_assumption` | NASA spacesuit standards searched | audit R3 |
+
+### Suit walking (R4)
+
+| # | Quantity | Value | Source | Check |
+|---|---|---|---|---|
+| 60 | Mars suited signed-slope walking law; EVA work-rate cap | **NOT FOUND** — NASA-STD-3001 Vol. 2 Rev. F requires metabolic rates be measured/displayed, gives no numeric ceiling ([V2 11037], PDF p. 236) | research R4 | audit R4 |
+| 61 | Apollo/analog level walking | 3.0 km/h mean speed; 15.4 mL/kg/min (359.4 kcal/h) — lunar | Chappell et al., NASA/TM-2010-216138, Table 4, printed p. 13 | audit R4 |
+| 62 | Apollo 15 short-distance speeds | 1.1, 1.6, 2.2 km/h — lunar | NASA ALSJ "Lunar Gaits" (Apollo 15 section) | audit R4 |
+| 63 | Suited uphill metabolic spread (weight conditions) | 8.7 mL/kg/min at 20 % grade, 17.0 at 30 %; walking at PTS − 0.7 m/s, 3 min trials | Norcross et al., NASA/TP-2010-216125, §3.2.3 printed p. 37; §2.3.1 printed p. 5 | audit R4 |
+| 64 | Crew aerobic fitness (not an EVA limit) | VO₂max ≥ 36.5 mL/kg/min | NASA-STD-3001 Vol. 1 Rev. C [V1 4002], PDF p. 33 | audit R4 |
+| 65 | Earth signed-slope cost shape (unsuited) | Minetti 2002 polynomial; fit gives 2.50 J/kg/m on the flat vs measured mean 1.64 ± 0.50 — **document the offset if the curve is used** | Minetti et al., J Appl Physiol 93:1039, Fig. 1 p. 1041; Table 2 p. 1042 | audit R4 |
+
+### Rover (R5)
+
+| # | Quantity | Value | Source | Check |
+|---|---|---|---|---|
+| 66 | LRV drive energy (drive-only) | 1.9 / 2.1 / 1.64 Ah/km (Apollo 15 / 16 / 17) ≈ 68 / 76 / 59 Wh/km at 36 V nominal. **Not** total Ah ÷ km (1.86 / 3.32 / 2.17 — includes auxiliary loads) | NASA TM X-68725, Table 4-IX, printed p. 4-102 | audit R5 |
+| 67 | LRV traverses | A15 27.9 km, 52.0 Ah, 9.2 km/h; A16 26.7 km, 88.7 Ah, 7.7 km/h; A17 33.8 km, 73.4 Ah, 7.6 km/h | same | audit R5 |
+| 68 | LRV maximum speeds reached | 13 km/h (Apollo 15), 17 km/h (Apollo 16). A 16 km/h cap is a **design choice** (`team_assumption`), not a record | Apollo 17 Press Kit, printed p. 68 (PDF p. 112) | audit R5 |
+| 69 | LRV limits | 25° up/down slope; 0.305 m step; walk-back limit ~9.4 km; battery 2 × 36 V × 121 Ah ≈ 8.7 kWh (NSSDC) | Apollo 17 Press Kit printed p. 69 (PDF p. 113); NSSDC LRV page | audit R5 |
+| 70 | Mars DRA walk-back distance | ~15 km radial | NASA/SP-2009-566, printed p. 6 | audit R5 |
+| 71 | Charging allowance for unpressurised rovers | ~1.5 kWe (with misc. loads) | NASA/SP-2009-566 Addendum, §3.7.2, printed p. 120 | audit R5 |
+| 72 | Mars crew-rover range per sol, Wh/km on flat/slope, array and battery size | **NOT FOUND** → `team_assumption` | DRA 5.0 + Addendum; Baird et al. 2003 | audit R5 |
+| 73 | Rover resistance model terms | rolling (internal/external), grade, obstacle, acceleration | Darnell & Wessel, NASA TN D-7462, Tables IX and X, printed pp. 36–37 | audit R5 |
+| 74 | Robotic precedent only | Curiosity top speed 4 cm/s on flat hard ground; Perseverance drivers avoid tilt > 30°, designed not to tip up to 45° | NASA Curiosity / Perseverance pages | audit R5 |
+
+### Conditions and radiation (R6)
+
+| # | Quantity | Value | Source | Check |
+|---|---|---|---|---|
+| 75 | Gale surface dose, recent | PDS MSL RAD RDR, one ASCII product per sol; `DOSIMETRY_TOTAL_DOSE_E` (and B) absorbed dose rate in **µGy/h** — absorbed, not effective dose; archive starts 20/11/2011; catalogue to 22/03/2026, directory to **Sol 4,843** (listing 29/07/2026) | PDS `MSL-M-RAD-3-RDR-V1.0`; RAD RDR SIS | audit R6 + audit R10 |
+| 76 | Gale dose reference (historical) | 0.21 ± 0.05 mGy/sol absorbed; 0.66 ± 0.10 mSv/sol dose equivalent (~300 sols near solar-cycle-24 maximum) | Kim et al. 2014, "Comparison of Martian surface ionizing radiation measurements from MSL-RAD with Badhwar-O'Neill 2011/HZETRN model calculations", JGR Planets 119(6):1311–1321, doi 10.1002/2013JE004549, Fig. 8 | audit R6 |
+| 77 | Crew dose limits (not Mars-specific alarms) | career < 600 mSv [V1 4030] PDF p. 40; design-reference SPE 250 mSv [V1 4031] PDF p. 42 | NASA-STD-3001 Vol. 1 Rev. C | audit R6 |
+| 78 | DONKI API | registered key 1,000 requests/h; DEMO_KEY 30/h and 50/day per IP; research/prototype quality, no SLA found; returned 503/429 on 01/11 | api.nasa.gov authentication page; CCMC DONKI | audit R6 |
+| 79 | Surface-weather archive ends | MEDA ATS index Sol 1619 (09/09/2025); REMS 07/08/2012–31/07/2019; MCS DDR to 31/07/2025; InSight weather API last updated 30/03/2021 | PDS / NMSU indexes; api.nasa.gov | audit R6 |
+| 80 | Operational Mars dust forecast | **NOT FOUND** (NASA, PDS, CCMC checked) — dust stays climatology, never called a forecast | research R6 | audit R6 |
+
+### Landed sites — one planetocentric frame (R8)
+
+East longitude 0–360°. Replaces the mixed-frame rows flagged by audit A. Frame wording as the source states it.
+
+| # | Site | Lat (pc) | Lon (E) | Precision | Source; note | Check |
+|---|---|---|---|---|---|---|
+| 81a | Viking 1 | 22.27 | 312.05 | 0.01° | NASA NSSDCA | audit R8 |
+| 81b | Viking 2 | 47.64 | 134.29 | 0.01° | NASA NSSDCA | audit R8 |
+| 81c | Mars 3 | −45.0 | 202.0 | 1° | NASA SP-4524 (45° S, 158° W); frame unstated → planetocentric `team_assumption` | audit R8 |
+| 81d | Pathfinder | 19.17 | 326.79 | 0.01° | USGS map-tie (PIA01124: 19.17° N, 33.21° W) for cartography. The TM radiometric fix 19.07 / 326.48 (NASA/TM-20260002020, physical PDF p. 17) is an inertial "declination" solution — not used | audit R8 |
+| 81e | Spirit | −14.5692 | 175.4729 | 0.0001° | WUSTL Analyst's Notebook; MOLA IAU 2000 | audit R8 |
+| 81f | Opportunity | −1.9462 | 354.4734 | 0.0001° | same | audit R8 |
+| 81g | Phoenix | 68.2188 | 234.2508 | 0.0001° | same; IAU 2000 areocentric | audit R8 |
+| 81h | Curiosity | −4.5896 | 137.4417 | 0.0001° | NAIF/MEX planetodetic −4.643851° converted (a = 3396.19, b = 3376.20 km); matches PDS PLACES −4.5895° | audit R8 |
+| 81i | InSight | 4.50238 | 135.62343 | ±0.0005° (3σ) | InSight landing-site paper, Table 5 | audit R8 |
+| 81j | Perseverance | **18.444627** | 77.450886 | 0.0001° | PDS PLACES `best_interp.csv` landing row (planetocentric; planetodetic 18.346169); NTRS 20210024644 18.44463°. **R8's 18.2426 was wrong** (~12 km south: the source was already planetocentric) | coord + audit R2 + audit R8 |
+| 81k | Zhurong | 25.066 | 109.925 | 0.001° | Liu et al. 2022, Nature Astronomy, doi 10.1038/s41550-021-01519-5; also NASA GISS Mars24 list; frame assumed planetocentric (IAU/IAG 2000) | audit R8 + audit R10 |
+
+### NASA-hosted alternatives checked (R10)
+
+Space Apps terms (read 01/11/2026) allow non-NASA data that is public or open-licensed, if licensed and cited,
+and do not count other space agencies' data as third-party. These are therefore options, not required swaps.
+
+| # | Quantity | Value | Source | Check |
+|---|---|---|---|---|
+| 82 | Crustal field map (alternative to Langlais 2019) | PDS `MGS-M-ER-5-FIELD-MAP-V1.0`, `LILLIS_ER_MAP.TAB` (3.3 MB); older MGS/ER model | pds-ppi.igpp.ucla.edu | audit R10 |
+| 83 | Hi-res DEM index (alternative to the UCLA list) | PDS 2023 HiRISE exploration-zone DEM collection `collection_data.csv` (`mars_mro_hirise_explorationzones_day_2023-20250127`) | pds.nasa.gov | audit R10 |
+| 84 | NASA MSFC solar-cycle forecast | monthly; `oct2026ssn-prd.txt` (sunspot + Ap) and `oct2026f10-prd.txt` / `oct2026f10-prd75.txt` (F10.7) under nasa.gov/wp-content/uploads/2026/10/. **MSFC is not frozen** | nasa.gov | audit R10 |
+| 85 | NASA-hosted global DEM finer than MOLA 128 ppd | **NOT FOUND**; local PDS CTX/HiRISE DTMs only | research R10 | audit R10 |
+
+**Not entered (wave R):** NASA "Mars Rover Photos" API status — research R2 saw HTTP 404, audit R2 saw 429/403;
+disputed and not needed (we use #51). Mars-Bench and BoulderNet boulder datasets — ML benchmarks, not used.
+MCS DDR V6.2 dust profiles — dated orbital observations only, not a climatology.
+
 ## Still to verify before use
 
 - ~~Viviano-Beck et al. 2014~~ — no detection thresholds exist (#49); ~~Elkan & Noto 2008~~ — #50.
