@@ -15,7 +15,7 @@ from data.prep.grid import write_layer
 def _settings() -> dict:
     s = load_settings()
     require(s, "ir_to_vis", "solar_constant_wm2", "surface_albedo", "obliquity_deg",
-            "semi_major_axis_au", "eccentricity", "perihelion_ls_deg", "solar_hours", "solar_tau_bin")
+            "semi_major_axis_au", "eccentricity", "perihelion_ls_deg", "solar_hours")
     return s
 
 
@@ -121,14 +121,13 @@ def _daily_native(lat_deg: np.ndarray, ls_deg: float, tau_grid: np.ndarray, s: d
 
 
 def _solar_native(tau_ir: np.ndarray, ls: np.ndarray, years: np.ndarray,
-                  lat: np.ndarray, tau_bin: float | None = None) -> tuple[np.ndarray, dict]:
+                  lat: np.ndarray) -> tuple[np.ndarray, dict]:
     s = _settings()
     tau_ir = np.asarray(tau_ir, dtype=np.float32)
     if tau_ir.ndim != 3 or tau_ir.shape[0] != len(ls) or len(ls) != len(years):
         raise ValueError("tau_ir must be (sol, latitude, longitude), with matching Ls and year arrays")
     if tau_ir.shape[1] != len(lat):
         raise ValueError("latitude coordinate does not match tau_ir grid")
-    step = value(s, "solar_tau_bin") if tau_bin is None else float(tau_bin)
     vis = tau_ir.astype(np.float64) * value(s, "ir_to_vis")
     summed = np.zeros(tau_ir.shape[1:], dtype=np.float64)
     counts = np.zeros(tau_ir.shape[1:], dtype=np.uint32)
@@ -137,16 +136,12 @@ def _solar_native(tau_ir: np.ndarray, ls: np.ndarray, years: np.ndarray,
         if not valid.any():
             continue
         clipped = np.clip(vis[idx], 0.1, 6.0)
-        if step > 0:
-            clipped = np.round(clipped / step) * step
-            clipped = np.clip(clipped, 0.1, 6.0)
         daily = _daily_native(lat, float(ls[idx]), clipped, s)
         summed[valid] += daily[valid]
         counts[valid] += 1
     annual = (summed / np.maximum(counts, 1)).astype(np.float32)
     annual[counts == 0] = np.nan
-    return annual, {"included_sol_count": int(tau_ir.shape[0]), "tau_bin_vis": step,
-                    "tau_quantization_max_abs_vis": step / 2 if step > 0 else 0.0,
+    return annual, {"included_sol_count": int(tau_ir.shape[0]), "tau_quantization": "none",
                     "hourly_samples_per_sol": int(value(s, "solar_hours"))}
 
 
@@ -156,11 +151,11 @@ def run() -> Path:
     lat, lon, total, tau610, extras = _load_montabone(_montabone_files())
     reliability, ls, years = extras
     # Preserve per-sol seasonal dust; apply the identical finite-reliability and MY24 mask.
-    vis_tau = total.astype(np.float32) * value(s, "ir_to_vis")
-    vis_tau[~np.isfinite(reliability)] = np.nan
+    tau_ir = total.astype(np.float32).copy()
+    tau_ir[~np.isfinite(reliability)] = np.nan
     synthetic = (years == 24) & (ls <= 105.0)
-    vis_tau[synthetic] = np.nan
-    annual, approach = _solar_native(vis_tau / value(s, "ir_to_vis"), ls, years, lat)
+    tau_ir[synthetic] = np.nan
+    annual, approach = _solar_native(tau_ir, ls, years, lat)
     grid = _warp_native(annual, "insolation_wm2", lat, lon)
     return write_layer(grid, "insolation_wm2", {
         "source": "Derived from Montabone cdodtot, Appelbaum & Flood 1990 NASA TM-103623 Table III",
@@ -170,8 +165,8 @@ def run() -> Path:
         "optical_depth_conversion": "tau_vis = 2.6 * cdodtot", "fit_tau_range_vis": [0.1, 6.0],
         "zenith_cutoff_deg": 85, "albedo": value(s, "surface_albedo"), "approach": approach,
         "my24_policy": "exclude MY24 Ls <= 105 synthetic MY25/MY26 composite",
-        "observation_count_min": int(np.isfinite(vis_tau).sum(axis=0).min()),
-        "annual_dust_mean_native_tau_ir": float(np.nanmean(vis_tau) / value(s, "ir_to_vis")),
+        "observation_count_min": int(np.isfinite(tau_ir).sum(axis=0).min()),
+        "annual_dust_mean_native_tau_ir": float(np.nanmean(tau_ir)),
     })
 
 

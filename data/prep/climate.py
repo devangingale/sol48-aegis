@@ -17,18 +17,6 @@ def _settings() -> dict:
     return s
 
 
-def thermal_inertia_deviation(values: np.ndarray, optimum: float = 300.0) -> np.ndarray:
-    """Absolute log distance from the trafficability proxy optimum; PDS codes become NaN."""
-    if optimum <= 0:
-        raise ValueError("optimum must be positive")
-    out = np.asarray(values, dtype=np.float64).copy()
-    out[(out == 0) | (out == -32768)] = np.nan
-    valid = np.isfinite(out) & (out > 0)
-    result = np.full(out.shape, np.nan, dtype=np.float32)
-    result[valid] = np.abs(np.log(out[valid]) - np.log(float(optimum)))
-    return result
-
-
 def storm_fraction(values: np.ndarray, threshold: float = 0.5, axis: int = 0) -> np.ndarray:
     """Fraction of finite sols strictly above threshold, with missing sols omitted."""
     data = np.asarray(values)
@@ -129,11 +117,27 @@ def _load_montabone(files: list[Path]) -> tuple[np.ndarray, np.ndarray, np.ndarr
 
 
 def _warp_native(native: np.ndarray, name: str, lat: np.ndarray, lon: np.ndarray, *, resampling: str = "bilinear") -> np.ndarray:
+    lat = np.asarray(lat, dtype=np.float64)
+    lon = np.asarray(lon, dtype=np.float64)
+    if lat.ndim != 1 or lon.ndim != 1 or len(lat) < 2 or len(lon) < 2:
+        raise ValueError("Native coordinates must be one-dimensional arrays with at least two points")
     if native.shape != (len(lat), len(lon)):
         raise ValueError(f"Expected native data shape {(len(lat), len(lon))}, got {native.shape}")
+    dlat, dlon = np.diff(lat), np.diff(lon)
+    step_lat, step_lon = float(np.median(dlat)), float(np.median(dlon))
+    if (not np.isfinite(lat).all() or not np.isfinite(lon).all()
+            or step_lat >= 0 or step_lon <= 0
+            or not np.allclose(dlat, step_lat, rtol=0, atol=1e-7)
+            or not np.allclose(dlon, step_lon, rtol=0, atol=1e-7)
+            or not np.isclose((lon[-1] - lon[0]) + step_lon, 360.0, atol=1e-6)
+            or not np.isclose((lat[0] - lat[-1]) + abs(step_lat), 180.0, atol=1e-6)):
+        raise ValueError("Native coordinates must be regular global latitude-descending and longitude-ascending arrays")
     gdal = _gdal()
-    mem = gdal.GetDriverByName("MEM").Create("", len(lon), len(lat), 1, gdal.GDT_Float32)
-    mem.SetGeoTransform((-181.5, 3.0, 0.0, 90.0, 0.0, -3.0))
+    pad = 2
+    cyclic = np.pad(np.asarray(native, dtype=np.float32), ((0, 0), (pad, pad)), mode="wrap")
+    mem = gdal.GetDriverByName("MEM").Create("", cyclic.shape[1], len(lat), 1, gdal.GDT_Float32)
+    mem.SetGeoTransform((lon[0] - (pad + 0.5) * step_lon, step_lon, 0.0,
+                         lat[0] - 0.5 * step_lat, 0.0, step_lat))
     from osgeo import osr
     srs = osr.SpatialReference()
     srs.SetFromUserInput("IAU_2015:49900")
@@ -141,17 +145,25 @@ def _warp_native(native: np.ndarray, name: str, lat: np.ndarray, lon: np.ndarray
     mem.SetProjection(srs.ExportToWkt())
     band = mem.GetRasterBand(1)
     band.SetNoDataValue(float("nan"))
-    band.WriteArray(np.asarray(native, dtype=np.float32))
+    band.WriteArray(cyclic)
     halves = []
     options = {"format": "MEM", "width": GRID.cols // 2, "height": GRID.rows,
                "dstSRS": "IAU_2015:49900", "dstNodata": np.nan,
                "outputType": gdal.GDT_Float32, "resampleAlg": resampling,
                "multithread": True, "warpOptions": ["SOURCE_EXTRA=8"],
                "srcNodata": float("nan")}
-    for bounds in ((0, -60, 180, 60), (180, -60, 360, 60)):
-        warped = gdal.Warp("", mem, outputBounds=bounds, **options)
+    for index, bounds in enumerate(((0, -60, 180, 60), (180, -60, 360, 60))):
+        source = mem
+        shifted = None
+        if index == 1:
+            shifted = gdal.GetDriverByName("MEM").CreateCopy("", mem)
+            transform = mem.GetGeoTransform()
+            shifted.SetGeoTransform((transform[0] + 360.0, *transform[1:]))
+            source = shifted
+        warped = gdal.Warp("", source, outputBounds=bounds, **options)
         halves.append(warped.ReadAsArray())
         warped = None
+        shifted = None
     mem = None
     return np.concatenate(halves, axis=1).astype(np.float32)
 

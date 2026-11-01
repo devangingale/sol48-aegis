@@ -36,7 +36,7 @@ def dose_at(elevation_m: np.ndarray | float, s: dict | None = None) -> tuple[np.
     outside = (pressure < low) | (pressure > high)
     if z.ndim == 0:
         return float(dose), bool(outside)
-    return dose.astype(np.float32), outside.astype(np.float32)
+    return dose.astype(np.float32), outside
 
 
 def _read_elevation(path: str | Path | None) -> np.ndarray:
@@ -131,7 +131,7 @@ def run(elevation_path: str | Path | None = None) -> dict[str, Path]:
             "unit": "uGy/day", "formula": "D=D_Gale+kappa*(P-P_Gale)",
             "kappa_ugy_day_pa": value(s, "dose_kappa"), "gale_reference_ugy_day": value(s, "dose_d0"),
             "valid_pressure_pa": value(s, "dose_p_valid"), "outside_envelope_uncertainty_widened": True}),
-        "dose_out_of_envelope": write_layer(outside, "dose_out_of_envelope", {
+        "dose_out_of_envelope": write_layer(outside.astype(np.uint8), "dose_out_of_envelope", {
             "unit": "flag_0_or_1", "valid_pressure_pa": value(s, "dose_p_valid"),
             "definition": "1 if estimated surface pressure is outside the Gale model envelope"}),
     }
