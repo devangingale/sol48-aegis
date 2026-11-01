@@ -13,12 +13,12 @@ elev_max_m:
 slope_p90_max_deg: {value: 8, unit: deg, baseline: MOLA grid p90, source: team assumption, status: team_assumption}
 roughness_max_m: {value: 25, unit: m, baseline: MOLA grid roughness, source: team assumption, status: team_assumption}
 pad_slope_max_deg:
-  value: 30
+  value: 15
   unit: deg
-  baseline: 2–5 m
-  source: "key numbers #5 — Golombek et al. 2012, Space Sci. Rev. 170:641, p. 642 and Table 3"
-  status: cited
-  note: conflict with #57 under research R11
+  baseline: 2 m and 5 m
+  source: "key numbers #86 — R11/audit R11: InSight <15° at 1–5 m (Golombek et al. 2017 §2.7), MER <15° at 3 m (Anderson et al. 2003); robotic precedent"
+  status: team_assumption
+  note: "sweep row 30° at 2–5 m (#5, Golombek et al. 2012 Table 3)"
 pad_rock_max_pct:
   value: 8
   unit: percent
