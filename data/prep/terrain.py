@@ -36,7 +36,7 @@ def _gdal():
     return gdal
 
 
-def slope_deg(dem: np.ndarray, px_m: np.ndarray | float) -> np.ndarray:
+def slope_deg(dem: np.ndarray, px_m: np.ndarray | float, py_m: float | None = None) -> np.ndarray:
     """Central-difference slope magnitude in degrees; longitude wraps."""
     z = np.asarray(dem, dtype=np.float32)
     if z.ndim != 2:
@@ -47,12 +47,16 @@ def slope_deg(dem: np.ndarray, px_m: np.ndarray | float) -> np.ndarray:
     north[0] = z[0] - z[1]
     north[-1] = z[-2] - z[-1]
     east_west_size = np.asarray(px_m, dtype=np.float32)
-    if east_west_size.ndim == 1:
+    north_south_size = _MOLA_PIXEL_NS_M if py_m is None else float(py_m)
+    if east_west_size.ndim == 0:
+        east_west_size = float(east_west_size)
+        north_south_size = east_west_size if py_m is None else float(py_m)
+    elif east_west_size.ndim == 1:
         if east_west_size.size != z.shape[0]:
             raise ValueError("px_m row vector length must match dem rows")
         east_west_size = east_west_size[:, None]
     gx = east / east_west_size
-    gy = north / _MOLA_PIXEL_NS_M
+    gy = north / north_south_size
     return np.degrees(np.arctan(np.hypot(gx, gy))).astype(np.float32)
 
 
@@ -111,9 +115,12 @@ def block_detrended_std(dem: np.ndarray, k: int = 8) -> np.ndarray:
 
 def thermal_inertia_layers(ti_tiu: np.ndarray, optimum_tiu: float | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Mask unmapped TES pixels and compute log-distance from optimum TIU."""
-    s = load_settings()
-    require(s, "ti_optimum_tiu")
-    optimum = float(value(s, "ti_optimum_tiu")) if optimum_tiu is None else float(optimum_tiu)
+    if optimum_tiu is None:
+        s = load_settings()
+        require(s, "ti_optimum_tiu")
+        optimum = float(value(s, "ti_optimum_tiu"))
+    else:
+        optimum = float(optimum_tiu)
     if optimum <= 0:
         raise ValueError("optimum_tiu must be positive")
     ti = np.asarray(ti_tiu, dtype=np.float32).copy()
@@ -224,7 +231,7 @@ def process_mola() -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
     return elevation, slope, roughness, timing
 
 
-def process_tes() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def process_tes() -> tuple[np.ndarray, np.ndarray, dict]:
     """Warp TES 2007 nighttime TI to the screening grid and write TI layers."""
     s = load_settings()
     require(s, "ti_optimum_tiu")
@@ -245,18 +252,33 @@ def process_tes() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def main() -> None:
     started = time.perf_counter()
+    s = load_settings()
+    require(s, "lat_max_deg", "slope_p90_max_deg", "roughness_max_m")
+    lat_max = float(value(s, "lat_max_deg"))
+    slope_max = float(value(s, "slope_p90_max_deg"))
+    roughness_max = float(value(s, "roughness_max_m"))
     _, slope, roughness, mola_timing = process_mola()
     _, _, _ = process_tes()
     lat = lat_of_rows()[:, None]
-    valid_band = np.abs(lat) <= 50.0
+    valid_band = np.abs(lat) <= lat_max
     cells = np.broadcast_to(valid_band, slope.shape)
-    slope_share = float(np.count_nonzero(cells & np.isfinite(slope) & (slope > 8.0)) / np.count_nonzero(cells & np.isfinite(slope)))
-    rough_share = float(np.count_nonzero(cells & np.isfinite(roughness) & (roughness > 25.0)) / np.count_nonzero(cells & np.isfinite(roughness)))
+    slope_valid = cells & np.isfinite(slope)
+    roughness_valid = cells & np.isfinite(roughness)
+    slope_share = float(np.count_nonzero(slope_valid & (slope > slope_max)) / np.count_nonzero(slope_valid))
+    rough_share = float(np.count_nonzero(roughness_valid & (roughness > roughness_max)) / np.count_nonzero(roughness_valid))
     summary = {
         "mola": mola_timing,
         "total_elapsed_seconds": time.perf_counter() - started,
         "peak_working_set_mb": _peak_working_set_mb(),
-        "within_abs_50_deg": {"slope_gt_8_share": slope_share, "roughness_gt_25_share": rough_share},
+        "screening_thresholds": {
+            "lat_max_deg": lat_max,
+            "slope_p90_max_deg": slope_max,
+            "roughness_max_m": roughness_max,
+        },
+        "within_lat_band": {
+            "slope_exceedance_share": slope_share,
+            "roughness_exceedance_share": rough_share,
+        },
         "layers_dir": str(paths().layers),
     }
     print("TERRAIN SUMMARY " + json.dumps(summary), flush=True)
