@@ -1,0 +1,18 @@
+ml_unlabelled_cap:
+  value: 300000
+  unit: cells
+  baseline: maximum unlabelled training cells per PU fit
+  source: task specification §7a
+  status: team_assumption
+ml_spatial_block_deg:
+  value: 20
+  unit: degrees
+  baseline: latitude-longitude spatial block width for ML cross-validation
+  source: task specification §7a
+  status: team_assumption
+ml_seed:
+  value: 42
+  unit: integer
+  baseline: fixed reproducibility seed
+  source: task specification §7a
+  status: team_assumption
