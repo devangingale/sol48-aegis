@@ -238,8 +238,11 @@ def build_crism_vrts() -> dict[str, list[Path]]:
                 raise ValueError(f"Unexpected byte size for {source}")
             if meta.get("SAMPLE_TYPE") != "PC_REAL" or int(meta.get("SAMPLE_BITS", 0)) != 32:
                 raise ValueError(f"Unexpected CRISM sample encoding in {label}")
+            # Label positions are expressed as longitude/latitude pixel centres. Preserve
+            # those centres while placing every tile on the same project Mars sphere.
             srs = osr.SpatialReference()
-            srs.SetGeogCS("Mars CRISM geographic", "Mars CRISM datum", "Mars sphere", float(meta["A_AXIS_RADIUS"]) * 1000, 0, "Reference Meridian", 0)
+            srs.SetFromUserInput("IAU_2015:49900")
+            srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
             vrt = vrt_root / band / f"{source.stem}.vrt"
             vrt.parent.mkdir(parents=True, exist_ok=True)
             gt = _label_transform(meta)
