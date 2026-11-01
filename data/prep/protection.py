@@ -26,13 +26,30 @@ def surface_pressure_pa(elevation_m: np.ndarray | float, s: dict | None = None) 
     return value(settings, "dose_p0_pa") * np.exp(-(z - value(settings, "z_gale_m")) / value(settings, "scale_height_m"))
 
 
-def dose_at(elevation_m: np.ndarray | float, s: dict | None = None) -> tuple[np.ndarray | float, np.ndarray | bool]:
-    """Estimate RAD GCR absorbed dose at a place and flag pressure outside Gale envelope."""
-    settings = _settings() if s is None else s
+def dose_at(elevation_m: np.ndarray | float, s: dict | float | None = None, kappa: float | None = None,
+            p0: float | None = None, z0: float | None = None, H: float | None = None,
+            p_valid: tuple[float, float] | None = None) -> tuple[np.ndarray | float, np.ndarray | bool]:
+    """Estimate dose and envelope using the canonical prep implementation.
+
+    ``s`` accepts settings for prep callers. The legacy scalar argument form is
+    retained for the conditions builder: ``dose_at(z, d0, kappa, p0, z0, H, p_valid)``.
+    """
+    if isinstance(s, dict) or s is None:
+        settings = _settings() if s is None else s
+        d0 = value(settings, "dose_d0")
+        kappa = value(settings, "dose_kappa")
+        p0 = value(settings, "dose_p0_pa")
+        z0 = value(settings, "z_gale_m")
+        H = value(settings, "scale_height_m")
+        p_valid = value(settings, "dose_p_valid")
+    else:
+        d0 = float(s)
+        if None in (kappa, p0, z0, H, p_valid):
+            raise TypeError("legacy dose_at call requires d0, kappa, p0, z0, H and p_valid")
     z = np.asarray(elevation_m, dtype=np.float64)
-    pressure = surface_pressure_pa(z, settings)
-    dose = value(settings, "dose_d0") + value(settings, "dose_kappa") * (pressure - value(settings, "dose_p0_pa"))
-    low, high = value(settings, "dose_p_valid")
+    pressure = p0 * np.exp(-(z - z0) / H)
+    dose = d0 + kappa * (pressure - p0)
+    low, high = p_valid
     outside = (pressure < low) | (pressure > high)
     if z.ndim == 0:
         return float(dose), bool(outside)
