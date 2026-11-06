@@ -1,0 +1,43 @@
+terrain_tile_workers:
+  value: 8
+  unit: processes
+  baseline: build setting
+  source: team_assumption
+  status: team_assumption
+  note: Maximum worker count for independent tile generation; capped at 8 by the resumed-run memory budget.
+terrain_planet_max_level:
+  value: 9
+  unit: level
+  baseline: geographic quantized-mesh tiling scheme
+  source: team_assumption
+  status: team_assumption
+terrain_zone_max_level:
+  value: 15
+  unit: level
+  baseline: deep-dive DEM coverage
+  source: team_assumption
+  status: team_assumption
+terrain_global_posts:
+  value: 33
+  unit: posts per side
+  baseline: levels 0-5
+  source: team_assumption
+  status: team_assumption
+terrain_regional_posts:
+  value: 65
+  unit: posts per side
+  baseline: levels 6+
+  source: team_assumption
+  status: team_assumption
+terrain_simplification_factor:
+  value: 0.25
+  unit: fraction of Cesium level geometric error
+  baseline: Martini RTIN simplification
+  source: team_assumption
+  status: team_assumption
+terrain_build_time_limit_s:
+  value: 10800
+  unit: seconds
+  baseline: planet build operational cap
+  source: team_assumption
+  status: team_assumption
