@@ -70,7 +70,11 @@ def export_onnx(model, feature_spec: dict, path: Path, sample: np.ndarray) -> di
     spec = dict(feature_spec)
     spec.update({"feature_names": list(model.feature_names), "c": model.c,
                  "odds_ratio": odds_ratio,
-                 "probability_semantics": "ONNX outputs P(s=1|x); divide by c and clip to [0,1] for P(y=1|x)."})
+                 "probability_semantics": "ONNX outputs P(s=1|x). Rank by expert_likeness_rank=P(s=1|x), equivalent in order to P(s=1|x)/c; compute expert_likeness=clip(P(s=1|x)/c, 0, 1) for display.",
+                 "ranking_field": "expert_likeness_rank",
+                 "display_field": "expert_likeness",
+                 "postprocessing": {"ranking": "raw P(s=1|x), equivalent ordering to P(s=1|x) / c",
+                                    "display": "clip(P(s=1|x) / c, 0, 1)"}})
     path.with_name("feature_spec.json").write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
 
     import onnxruntime as ort
@@ -85,12 +89,16 @@ def export_onnx(model, feature_spec: dict, path: Path, sample: np.ndarray) -> di
         raise RuntimeError("ONNX model did not expose a two-class probability output")
     actual = probability_outputs[0][:, 1]
     from .pu import corrected_probability
-    actual_corrected = corrected_probability(np.asarray(actual).reshape(-1), model.c)
-    expected = model.predict(check)
-    error = np.abs(actual_corrected - expected)
+    actual_rank = np.asarray(actual).reshape(-1)
+    actual_display = corrected_probability(np.asarray(actual).reshape(-1), model.c)
+    expected_rank = model.predict_rank(check)
+    expected_display = model.predict(check)
+    error = np.maximum(np.abs(actual_rank - expected_rank),
+                       np.abs(actual_display - expected_display))
     maximum = float(error.max(initial=0.0))
     result = {"sample_count": 1000, "max_abs_error": maximum,
               "mean_abs_error": float(error.mean()), "tolerance": 1e-5,
+              "postprocessing_checked": True,
               "passed": bool(maximum <= 1e-5), "fallback_used": fallback_used,
               "model": type(model.estimator).__name__}
     if not result["passed"]:

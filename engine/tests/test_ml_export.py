@@ -18,6 +18,13 @@ def test_random_forest_onnx_export_matches_sklearn_on_1000_rows(tmp_path):
     assert parity["sample_count"] == 1000
     assert parity["max_abs_error"] <= 1e-5
     assert (tmp_path / "feature_spec.json").exists()
+    import json
+    spec = json.loads((tmp_path / "feature_spec.json").read_text())
+    assert spec["ranking_field"] == "expert_likeness_rank"
+    assert spec["display_field"] == "expert_likeness"
+    assert "/c" in spec["probability_semantics"] or "/ c" in spec["postprocessing"]["display"]
+    assert spec["postprocessing"]["ranking"].startswith("raw P(s=1|x)")
+    assert parity["postprocessing_checked"]
 
 
 def test_parity_sample_includes_positives_and_varied_grid_rows():

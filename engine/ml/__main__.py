@@ -173,9 +173,12 @@ def run() -> dict:
     parity_rows = parity_sample(features.values, row_by_flat, sample_count=1000, seed=seed)
     parity = export_onnx(model, {"features": features.tables, "feature_names": list(features.names)},
                          web_dir / "expert_likeness.onnx", features.values[parity_rows])
+    rank_flat = model.predict_rank(features.values)
     score_flat = model.predict(features.values)
     full = np.full(passed.shape, np.nan, dtype=np.float32)
+    rank_full = np.full(passed.shape, np.nan, dtype=np.float32)
     full.ravel()[features.flat_indices] = score_flat
+    rank_full.ravel()[features.flat_indices] = rank_flat
     layer_path = write_layer(full, "expert_likeness", {
         "method": f"Elkan-Noto positive-unlabelled learning; {type(model.estimator).__name__}",
         "reference": "Elkan & Noto 2008, key number #50",
@@ -183,9 +186,14 @@ def run() -> dict:
         "unlabelled_training_count": model.unlabelled_count, "c": model.c,
         "seed": seed, "feature_names": list(features.names), "vetoed_cells": "NaN",
     })
+    write_layer(rank_full, "expert_likeness_rank", {
+        "method": "Raw P(s=1|x), equivalent ordering to P(s=1|x)/c",
+        "c": model.c, "ranking_field": "expert_likeness_rank", "vetoed_cells": "NaN",
+    })
 
     site_rows = json.loads((p.out / "sites.json").read_text(encoding="utf-8"))
     site_values = {}
+    site_rank_values = {}
     scored_sites = []
     for site in site_rows:
         if site.get("vetoed"):
@@ -194,27 +202,31 @@ def run() -> dict:
         if evidence.get("lat") is None or evidence.get("lon_east") is None:
             continue
         expert = _site_expert_value(site, full, passed)
+        expert_rank = _site_expert_value(site, rank_full, passed)
         site_values[site["site_id"]] = expert
+        site_rank_values[site["site_id"]] = expert_rank
         if "score" in site:
             scored_sites.append({"site_id": site["site_id"], "name": evidence.get("name", site["site_id"]),
                                 "lat": float(evidence["lat"]), "lon": float(evidence.get("lon", evidence["lon_east"])),
                                 "kind": evidence.get("kind"), "score": float(site["score"]),
-                                "expert_likeness": expert})
+                                "expert_likeness": expert, "expert_likeness_rank": expert_rank})
     (p.out / "expert_likeness.json").write_text(json.dumps(site_values, indent=2) + "\n", encoding="utf-8")
+    (p.out / "expert_likeness_rank.json").write_text(json.dumps(site_rank_values, indent=2) + "\n", encoding="utf-8")
     score_cut = float(np.percentile([x["score"] for x in scored_sites], 75))
     score_mid = float(np.percentile([x["score"] for x in scored_sites], 50))
-    expert_cut = float(np.percentile([x["expert_likeness"] for x in scored_sites], 75))
-    expert_mid = float(np.percentile([x["expert_likeness"] for x in scored_sites], 50))
+    expert_cut = float(np.percentile([x["expert_likeness_rank"] for x in scored_sites], 75))
+    expert_mid = float(np.percentile([x["expert_likeness_rank"] for x in scored_sites], 50))
     overlooked = sorted((x for x in scored_sites if x["kind"] == "new" and
-                         x["score"] >= score_cut and x["expert_likeness"] <= expert_mid),
-                        key=lambda x: (-x["score"], x["expert_likeness"]))[:10]
+                         x["score"] >= score_cut and x["expert_likeness_rank"] <= expert_mid),
+                        key=lambda x: (-x["score"], x["expert_likeness_rank"]))[:10]
     favourites = sorted((x for x in scored_sites if x["kind"] == "ez" and
-                         x["expert_likeness"] >= expert_cut and x["score"] <= score_mid),
-                        key=lambda x: (-x["expert_likeness"], x["score"]))[:10]
+                         x["expert_likeness_rank"] >= expert_cut and x["score"] <= score_mid),
+                        key=lambda x: (-x["expert_likeness_rank"], x["score"]))[:10]
     result = {
         "method": f"Elkan & Noto 2008 PU; {type(model.estimator).__name__}; #50",
         "features": list(features.names), "veto_passing_cells": int(features.values.shape[0]),
         "positive_ez_cells": int(positive_flat.size), "unlabelled_training_count": model.unlabelled_count,
+        "unlabelled_population_count": model.unlabelled_population_count, "pi_s": model.pi_s,
         "ez_buffer_cell_count": int(ez_buffer_mask.sum()),
         "c": model.c, "calibration_mean": model.calibration_mean,
         "cv": {"block_degrees": cv.block_degrees, "fold_count": cv.fold_count,
@@ -222,6 +234,14 @@ def run() -> dict:
                "recall_top_k": {str(k): v for k, v in cv.recall_top_k.items()}, "auc": cv.auc, "seed": cv.seed,
                "evaluated_cell_count": cv.evaluated_cell_count,
                "population_cell_count": cv.population_cell_count,
+               "oof_display": {"min": float(np.nanmin(cv.positive_oof_display)),
+                               "quartiles": np.nanquantile(cv.positive_oof_display, [0.25, 0.5, 0.75]).tolist(),
+                               "max": float(np.nanmax(cv.positive_oof_display)),
+                               "count_clipped_at_1": int(np.sum(cv.positive_oof_display == 1.0)),
+                               "count_at_0": int(np.sum(cv.positive_oof_display == 0.0))},
+               "oof_max_unclipped": float(np.nanmax(cv.positive_oof_unclipped)),
+               "oof_rank_distinct_count": int(np.unique(cv.positive_oof_rank[np.isfinite(cv.positive_oof_rank)]).size),
+               "score_semantics": "raw P(s=1|x), equivalent in rank to P(s=1|x)/c; top-k recall and AUC use this score",
                "tie_policy": "exact top-k by score rank; seeded random tie break"},
         "cutoffs": {"score_top_quartile": score_cut, "score_median": score_mid,
                     "expert_top_quartile": expert_cut, "expert_median": expert_mid},

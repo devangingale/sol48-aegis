@@ -9,7 +9,8 @@ from sklearn.metrics import roc_auc_score
 from .pu import fit_pu
 
 
-def predict_in_batches(model, X: np.ndarray, batch_size: int = 500_000) -> np.ndarray:
+def predict_in_batches(model, X: np.ndarray, batch_size: int = 500_000,
+                       rank_score: bool = False) -> np.ndarray:
     """Predict a population in bounded chunks to cap estimator working memory."""
     X = np.asarray(X)
     if batch_size < 1:
@@ -17,7 +18,8 @@ def predict_in_batches(model, X: np.ndarray, batch_size: int = 500_000) -> np.nd
     result = np.empty(X.shape[0], dtype=np.float32)
     for start in range(0, X.shape[0], batch_size):
         stop = min(start + batch_size, X.shape[0])
-        result[start:stop] = model.predict(X[start:stop])
+        predictor = model.predict_rank if rank_score else model.predict
+        result[start:stop] = predictor(X[start:stop])
     return result
 
 
@@ -80,6 +82,9 @@ class SpatialCVResult:
     seed: int
     evaluated_cell_count: int
     population_cell_count: int
+    positive_oof_rank: np.ndarray
+    positive_oof_display: np.ndarray
+    positive_oof_unclipped: np.ndarray
 
 
 def evaluate_spatial_cv(X: np.ndarray, lat: np.ndarray, lon: np.ndarray,
@@ -103,6 +108,8 @@ def evaluate_spatial_cv(X: np.ndarray, lat: np.ndarray, lon: np.ndarray,
     positive_mask[positive_rows] = True
     prediction_sum = np.zeros(X.shape[0], dtype=np.float64)
     positive_oof = np.full(positive_rows.size, np.nan, dtype=np.float32)
+    positive_oof_display = np.full(positive_rows.size, np.nan, dtype=np.float32)
+    positive_oof_unclipped = np.full(positive_rows.size, np.nan, dtype=np.float32)
     folds = 0
     for fold, block in enumerate(positive_blocks):
         test_positives = positive_rows[blocks[positive_rows] == block]
@@ -124,8 +131,11 @@ def evaluate_spatial_cv(X: np.ndarray, lat: np.ndarray, lon: np.ndarray,
                        n_estimators=n_estimators, sub_ratio=sub_ratio,
                        max_depth=max_depth, min_samples_leaf=min_samples_leaf,
                        pos_sample_frac=pos_sample_frac)
-        prediction_sum += predict_in_batches(model, X)
-        positive_oof[np.isin(positive_rows, test_positives)] = model.predict(X[test_positives])
+        prediction_sum += predict_in_batches(model, X, rank_score=True)
+        held_mask = np.isin(positive_rows, test_positives)
+        positive_oof[held_mask] = model.predict_rank(X[test_positives])
+        positive_oof_display[held_mask] = model.predict(X[test_positives])
+        positive_oof_unclipped[held_mask] = model.predict_unclipped(X[test_positives])
         folds += 1
     scores = (prediction_sum / folds).astype(np.float32) if folds else np.full(X.shape[0], np.nan, dtype=np.float32)
     scores[positive_rows] = positive_oof
@@ -140,4 +150,5 @@ def evaluate_spatial_cv(X: np.ndarray, lat: np.ndarray, lon: np.ndarray,
     for k in k_list:
         recalls[k] = top_k_recall(prediction, labels, k, seed + k)
     return SpatialCVResult(recalls, auc, folds, int(positive_rows.size), block_degrees, seed,
-                           int(valid.sum()), int(X.shape[0]))
+                           int(valid.sum()), int(X.shape[0]), positive_oof,
+                           positive_oof_display, positive_oof_unclipped)

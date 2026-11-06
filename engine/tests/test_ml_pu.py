@@ -23,6 +23,40 @@ def test_fit_pu_uses_calibration_positives_and_caps_unlabelled_sample():
     assert np.all((model.predict(positives) >= 0) & (model.predict(positives) <= 1))
 
 
+def test_population_prior_uses_uncapped_unlabelled_count():
+    rng = np.random.default_rng(8)
+    positives = rng.normal(2, 0.3, (12, 2))
+    unlabelled = rng.normal(0, 1, (120, 2))
+    model = fit_pu(positives, unlabelled, ("a", "b"), max_unlabelled=15,
+                   random_state=4, n_estimators=12)
+    expected_pi_s = len(positives) / (len(positives) + len(unlabelled))
+    n_pos_sub = int(len(positives) * 0.8)
+    n_neg_sub = min(15, int(n_pos_sub * 2.0))
+    expected_pi_sub = n_pos_sub / (n_pos_sub + n_neg_sub)
+    expected_odds = ((1 - expected_pi_sub) / expected_pi_sub) * (expected_pi_s / (1 - expected_pi_s))
+    assert model.unlabelled_count == 15
+    np.testing.assert_allclose(model.odds_ratio, expected_odds)
+
+
+def test_unclipped_rank_scores_separate_values_clipped_for_display():
+    rng = np.random.default_rng(19)
+    positives = rng.normal(2, 0.3, (12, 1))
+    unlabelled = rng.normal(0, 1, (120, 1))
+    model = fit_pu(positives, unlabelled, ("a",), max_unlabelled=120,
+                   random_state=7, n_estimators=12)
+    class FakeEstimator:
+        def predict_proba(self, X):
+            return np.column_stack([1 - X[:, 0], X[:, 0]])
+    model.estimator = FakeEstimator()
+    model.odds_ratio = 1.0
+    model.c = 0.5
+    points = np.array([[0.6], [0.9]], dtype=np.float32)
+    np.testing.assert_array_equal(model.predict(points), [1.0, 1.0])
+    np.testing.assert_allclose(model.predict_unclipped(points), [1.2, 1.8])
+    np.testing.assert_allclose(model.predict_rank(points), [0.6, 0.9])
+    assert model.predict_rank(points)[1] > model.predict_rank(points)[0]
+
+
 def test_synthetic_positive_unlabelled_data_hides_a_known_fraction_of_positives():
     rng = np.random.default_rng(31)
     all_positives = rng.normal(2.5, 0.2, (100, 1))

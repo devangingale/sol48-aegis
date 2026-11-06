@@ -37,13 +37,23 @@ class PUModel:
     training_features: np.ndarray
     training_labels: np.ndarray
     odds_ratio: float = 1.0
+    pi_s: float = 0.0
+    unlabelled_population_count: int = 0
 
     def predict_proba_s(self, X: np.ndarray) -> np.ndarray:
         p_sub = self.estimator.predict_proba(X)[:, 1]
         return odds_corrected_probability(p_sub, self.odds_ratio)
 
     def predict(self, X: np.ndarray) -> np.ndarray:
-        return corrected_probability(self.predict_proba_s(X), self.c)
+        return np.clip(self.predict_unclipped(X), 0.0, 1.0).astype(np.float32)
+
+    def predict_rank(self, X: np.ndarray) -> np.ndarray:
+        """Return raw P(s=1|x), equivalent in order to P(s=1|x)/c."""
+        return self.predict_proba_s(X)
+
+    def predict_unclipped(self, X: np.ndarray) -> np.ndarray:
+        """Return P(s=1|x)/c for ranking; values may exceed one."""
+        return (np.asarray(self.predict_proba_s(X), dtype=np.float64) / self.c).astype(np.float32)
 
 
 def fit_pu(positives: np.ndarray, unlabelled: np.ndarray, feature_names: tuple[str, ...],
@@ -62,6 +72,9 @@ def fit_pu(positives: np.ndarray, unlabelled: np.ndarray, feature_names: tuple[s
         raise ValueError("feature_names length must match the feature width")
     if max_unlabelled < 1:
         raise ValueError("max_unlabelled must be positive")
+    n_pos = len(positives)
+    n_unlabelled_total = len(unlabelled)
+    pi_s = n_pos / (n_pos + n_unlabelled_total)
     rng = np.random.default_rng(random_state)
     if unlabelled.shape[0] > max_unlabelled:
         idx = np.sort(rng.choice(unlabelled.shape[0], size=max_unlabelled, replace=False))
@@ -71,11 +84,9 @@ def fit_pu(positives: np.ndarray, unlabelled: np.ndarray, feature_names: tuple[s
     y_train = np.concatenate((np.ones(len(positives), dtype=np.uint8),
                               np.zeros(len(unlabelled), dtype=np.uint8)))
 
-    n_pos = len(positives)
     n_pos_sub = max(2, min(n_pos - 1, int(n_pos * pos_sample_frac))) if n_pos >= 4 else n_pos
     n_neg_sub = max(1, min(len(unlabelled), int(n_pos_sub * sub_ratio)))
 
-    pi_s = n_pos / (n_pos + len(unlabelled))
     pi_sub = n_pos_sub / (n_pos_sub + n_neg_sub)
     odds_ratio = float(((1.0 - pi_sub) / pi_sub) * (pi_s / (1.0 - pi_s)))
 
@@ -119,7 +130,7 @@ def fit_pu(positives: np.ndarray, unlabelled: np.ndarray, feature_names: tuple[s
     estimator.estimators_ = trees
 
     return PUModel(estimator, c, tuple(feature_names), c_hat, len(positives), len(unlabelled),
-                   positives.copy(), X_train, y_train, odds_ratio)
+                   positives.copy(), X_train, y_train, odds_ratio, pi_s, n_unlabelled_total)
 
 
 def fallback_to_convertible_tree(model: PUModel) -> PUModel:
@@ -137,7 +148,7 @@ def fallback_to_convertible_tree(model: PUModel) -> PUModel:
                                        class_weight=None, random_state=42)
     estimator.fit(sub_x, sub_y)
 
-    pi_s = len(positives) / (len(positives) + len(unlabelled))
+    pi_s = model.pi_s or len(positives) / (len(positives) + len(unlabelled))
     pi_sub = len(positives) / (len(positives) + n_neg)
     odds_ratio = float(((1.0 - pi_sub) / pi_sub) * (pi_s / (1.0 - pi_s)))
 
