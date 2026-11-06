@@ -1,4 +1,5 @@
 import { fromArrayBuffer } from 'https://cdn.jsdelivr.net/npm/geotiff@3.0.5/+esm';
+import { LOCAL_DATA, R_MARS, BOX, SITE, CTX_URL, CTX_COLOUR_URL, CTX_PX, CTX_M, CTX, m2deg, GLOBAL_URL, DTM_URL, DTM_FEATHER, FEATHER, MOLA_NODATA, SITES_URL, NAMES_URL } from './config.js';
 
 const C = window.Cesium;
 const $ = id => document.getElementById(id);
@@ -8,17 +9,10 @@ window.addEventListener('error', e => status('Error: ' + e.message, true));
 window.addEventListener('unhandledrejection', e => status('Error: ' + (e.reason?.message || e.reason), true));
 
 // Bounds from poc-qgis/README.md (planetocentric, east-positive)
-const BOX = { w: 77.1015625, e: 78.1015625, s: 17.90625, n: 18.90625 };
-const SITE = { lon: 77.6, lat: 18.4 };
-const R_MARS = 3396190;
+
 
 // CTX orthomosaic bounds in metres (gdalinfo), same Mars 2000 sphere equirectangular CRS as the DEM
-const CTX_URL = 'data/jezero_ctx_6m.webp';
-const CTX_COLOUR_URL = 'data/jezero_ctx_6m_colour.webp';
-const CTX_PX = { w: 5322, h: 5040 };  // source size, before the 1 px border
-const CTX_M = { ulx: 4573663.251, uly: 1109693.140, lrx: 4605595.251, lry: 1079453.140 };
-const m2deg = m => m / R_MARS * 180 / Math.PI;
-const CTX = { w: m2deg(CTX_M.ulx), e: m2deg(CTX_M.lrx), s: m2deg(CTX_M.lry), n: m2deg(CTX_M.uly) };
+
 
 async function readTif(url) {
   try {
@@ -69,8 +63,8 @@ function sampleDem(lon, lat) {
 
 // Coarse global MOLA grid (fetch-mola-global.sh): 2880 x 1440, ~7.4 km/px, -180..180° E, 90..-90° N,
 // metres relative to the MOLA areoid like the crop. Optional: without it the globe is a flat placeholder.
-const GLOBAL_URL = 'data/mola_global_7km.tif';
-const MOLA_NODATA = -32768;
+
+
 let globalDem = null;
 try { globalDem = await readTif(GLOBAL_URL); } catch (e) { console.info('[smoke] global MOLA grid not loaded:', e.message); }
 const globalKm = globalDem ? 2 * Math.PI * R_MARS / globalDem.w / 1000 : 0;
@@ -671,7 +665,7 @@ class ZoneStreamProvider {
     this.pending = new Map(); this.nextId = 0; this.inFlight = 0;
     this.worker.onmessage = ({ data: { id, bmp } }) => { this.pending.get(id)?.(bmp); this.pending.delete(id); };
     this.nativeDeg = site.native_m / (Math.PI / 180 * R_MARS);
-    const base = new URL('data/', location.href).href;
+    const base = new URL(LOCAL_DATA, location.href).href;
     this.worker.postMessage({ open: site.source, colour: { W: site.detail.px[0],
       quads: site.detail.quads.map(q => ({ url: base + q.file, w: q.w, e: q.e, s: q.s, n: q.n })) } });
   }
@@ -1011,7 +1005,7 @@ $('site-dl').innerHTML = `
 // manage them; each site's ~80 m texture is only added while the camera is within EZ_NEAR.
 let ezSites = [];
 try {
-  const r = await fetch('data/sites/sites.json', { cache: 'no-cache' });
+  const r = await fetch(SITES_URL, { cache: 'no-cache' });
   if (r.ok) ezSites = (await r.json()).filter(s => s.id !== 'jezero');
   else console.info('[smoke] Optional sites.json not found: HTTP ' + r.status);
 } catch (e) {
@@ -1079,7 +1073,7 @@ async function updateEzImagery() {
         for (const part of want.parts) {
           if (s.layerKey !== want.key || s !== shownEz) break;           // superseded while loading
           const qx = (part.e - part.w) / part.px[0], qy = (part.n - part.s) / part.px[1];   // 1 px transparent border
-          const prov = await C.SingleTileImageryProvider.fromUrl(`data/${part.file}`, {
+          const prov = await C.SingleTileImageryProvider.fromUrl(`${LOCAL_DATA}${part.file}`, {
             rectangle: C.Rectangle.fromDegrees(part.w - qx, part.s - qy, part.e + qx, part.n + qy), ellipsoid: ell,
             credit: 'Exploration Zone CTX mosaics: NASA/JPL/MSSS, USGS Astrogeology' });
           const layer = new C.ImageryLayer(prov);
@@ -1157,7 +1151,7 @@ async function loadZoneDem(s) {
     const layers = [];
     for (const [d, Type, feather] of [[s.dem200, Int16Array, 0.05], [s.dem20, Float32Array, 0.02]]) {
       if (!d) continue;
-      const data = await fetchGrid(`data/${d.file}`, Type);
+      const data = await fetchGrid(`${LOCAL_DATA}${d.file}`, Type);
       if (data.length !== d.w * d.h) throw new Error(`${d.file}: size mismatch`);
       const L = { data, w: d.w, h: d.h, box: d.box, nodata: d.nodata ?? NaN, feather };
       buildMips(L);
@@ -1268,7 +1262,7 @@ $('sitesel').onchange = e => {
 // diameter (120 km minimum). Jezero is skipped: the site marker already labels it.
 let names = [];
 try {
-  const r = await fetch('data/mars_names.json');
+  const r = await fetch(NAMES_URL);
   if (r.ok) names = await r.json();
   else console.info('[smoke] Optional mars_names.json not found: HTTP ' + r.status);
 } catch (e) {
