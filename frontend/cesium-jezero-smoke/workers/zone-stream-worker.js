@@ -1,4 +1,5 @@
-import { fromUrl, getDecoder } from 'https://cdn.jsdelivr.net/npm/geotiff@3.0.5/+esm';
+import { GEOTIFF_VERSION } from '../js/config.js';
+const { fromUrl, getDecoder } = await import(`https://cdn.jsdelivr.net/npm/geotiff@${GEOTIFF_VERSION}/+esm`);
 
 // Web Worker for Cloud-Optimized GeoTIFF Range-request streaming
 let imgs = null, ready = null, colour = null;

@@ -12,7 +12,7 @@ const gridColor = C.Color.WHITE.withAlpha(0.35);
 export const fmtGridLat = v => `${Math.abs(+v.toFixed(2))}°${v > 0 ? 'N' : v < 0 ? 'S' : ''}`;
 export const fmtGridLon = v => `${+(((v % 360) + 360) % 360).toFixed(2)}°E`;
 
-export function drawGrid(labelRects = [], rectsOverlap = null) {
+export function drawGrid(labelRects = [], rectsOverlap = null, heightFn = height) {
   gridDS.entities.removeAll();
   if (!$('l-grid')?.checked) return;
   const w = scene.canvas.clientWidth, hgt = scene.canvas.clientHeight;
@@ -44,7 +44,7 @@ export function drawGrid(labelRects = [], rectsOverlap = null) {
   const placed = [], exag = scene.verticalExaggeration, onT = $('l-terrain')?.checked;
   const lbl = (text, lon, lat, below) => {
     const p = C.SceneTransforms.worldToWindowCoordinates(scene,
-      C.Cartesian3.fromDegrees(lon, lat, onT ? height(lon, lat) * exag : 0, ell));
+      C.Cartesian3.fromDegrees(lon, lat, onT ? heightFn(lon, lat) * exag : 0, ell));
     const rect = { x: p?.x - 24, y: p?.y - 9, w: 48, h: 18 };
     if (!p || p.x < 0 || p.y < 0 || p.x > w || p.y > hgt || placed.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 22) ||
         (rectsOverlap && labelRects.some(q => rectsOverlap(q, rect)))) return;

@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jezero Terrain Viewer</title>
-<script>window.CESIUM_BASE_URL = 'https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/';</script>
-<script src="https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/Cesium.js"></script>
-<link href="https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+<script>window.CESIUM_READY = new Promise((resolve, reject) => { window.__CESIUM_READY_RESOLVE__ = resolve; window.__CESIUM_READY_REJECT__ = reject; });</script>
+<script type="module" src="js/bootstrap.js"></script>
+<script type="module" src="js/entry.js"></script>
 <link rel="stylesheet" href="css/main.css">
 
 </head>
@@ -19,15 +19,15 @@
       <circle cx="14" cy="14" r="3" fill="#e2703a" opacity=".8"/>
       <path d="M3 20a17 17 0 0 1 34 0" fill="none" stroke="#0b2f5c" stroke-width="3"/>
     </svg>
-    <b>SOL 48 · AEGIS</b>
+    <b>SOL 48 Â· AEGIS</b>
   </a>
   <button id="search-btn" aria-label="Go to coordinates" title="Go to coordinates">
     <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M14.5 14.5 20 20" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
   </button>
-  <input id="search" hidden placeholder="Go to lat, lon — e.g. 18.44, 77.45" aria-label="Latitude and longitude">
+  <input id="search" hidden placeholder="Go to lat, lon â€” e.g. 18.44, 77.45" aria-label="Latitude and longitude">
   <div id="byline">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#c1440e"/><path d="M2 13c6-2 14-2 20 0" stroke="#fff" stroke-width="1.5" fill="none" opacity=".7"/></svg>
-    NASA Space Apps 2026 · Team Sol 48
+    NASA Space Apps 2026 Â· Team Sol 48
   </div>
 </header>
 
@@ -36,7 +36,7 @@
     <div class="title">
       <h1>Jezero Crater Terrain Viewer for Human Exploration Planning</h1>
     </div>
-    <p class="cite">Whole planet: Viking colour + MOLA relief · Jezero: MOLA 463 m + CTX 6 m · NASA mission data</p>
+    <p class="cite">Whole planet: Viking colour + MOLA relief Â· Jezero: MOLA 463 m + CTX 6 m Â· NASA mission data</p>
 
     <h2>View</h2>
     <div class="row"><label for="sitesel">Site:</label>
@@ -58,20 +58,20 @@
     <h2>Terrain Configuration</h2>
     <div class="row"><span class="lbl">Exaggeration:</span>
       <input id="ex" type="range" min="1" max="10" step="0.5" value="3" aria-label="Vertical exaggeration">
-      <span class="val" id="exv">3.0×</span></div>
+      <span class="val" id="exv">3.0Ã—</span></div>
     <div class="row" style="justify-content:space-between">
       <span class="lbl" style="width:auto;font-weight:400;color:var(--muted);font-size:12.5px">Visual only. Readouts show true values.</span>
-      <button class="mini" id="ex-true">True scale (1×)</button></div>
+      <button class="mini" id="ex-true">True scale (1Ã—)</button></div>
 
     <div class="notes">
-      • Global imagery: Viking colour mosaic (NASA Trek); optional 5 m CTX layer<br>
-      • Global relief: MOLA, ~7.4 km grid (USGS mosaic of NASA MGS data)<br>
-      • Jezero terrain: MGS MOLA MEGDR, 128 px/deg ≈ 463 m (NASA PDS)<br>
-      • Jezero imagery: MRO CTX orthomosaic, 6 m/px (USGS for Mars 2020)<br>
-      • Elevations: relative to the MOLA areoid
+      â€¢ Global imagery: Viking colour mosaic (NASA Trek); optional 5 m CTX layer<br>
+      â€¢ Global relief: MOLA, ~7.4 km grid (USGS mosaic of NASA MGS data)<br>
+      â€¢ Jezero terrain: MGS MOLA MEGDR, 128 px/deg â‰ˆ 463 m (NASA PDS)<br>
+      â€¢ Jezero imagery: MRO CTX orthomosaic, 6 m/px (USGS for Mars 2020)<br>
+      â€¢ Elevations: relative to the MOLA areoid
     </div>
 
-    <div class="run"><button id="explore">▶ Explore Jezero (Guided Tour)</button></div>
+    <div class="run"><button id="explore">â–¶ Explore Jezero (Guided Tour)</button></div>
 
     <h2>Map Layers</h2>
     <label class="layer"><input type="checkbox" id="l-terrain" checked>
@@ -79,10 +79,10 @@
       <span class="meta" id="terrain-meta">3D relief. Jezero: 463 m/px crop, its outer ~5 km feathered into the global MOLA grid.</span></label>
     <label class="layer sub" id="row-dtm"><input type="checkbox" id="l-dtm" checked>
       <span class="name">CTX 20 m relief (Jezero)<span class="badge b-src">SOURCE</span></span>
-      <span class="meta" id="dtm-meta">Mars 2020 CTX elevation model (USGS, from NASA MRO CTX stereo) under the CTX image: 23× finer than MOLA.</span></label>
+      <span class="meta" id="dtm-meta">Mars 2020 CTX elevation model (USGS, from NASA MRO CTX stereo) under the CTX image: 23Ã— finer than MOLA.</span></label>
     <label class="layer sub"><input type="checkbox" id="l-detail" checked>
       <span class="name">Sharper terrain where you fly<span class="badge b-src">SOURCE</span></span>
-      <span class="meta" id="detail-meta">When the camera stops within ~1,500 km of the surface, loads full 463 m MOLA relief for 3° × 3° around the view centre from USGS.</span></label>
+      <span class="meta" id="detail-meta">When the camera stops within ~1,500 km of the surface, loads full 463 m MOLA relief for 3Â° Ã— 3Â° around the view centre from USGS.</span></label>
     <label class="layer" id="row-viking"><input type="checkbox" id="l-viking" checked>
       <span class="name">Viking colour mosaic (global)<span class="badge b-src">SOURCE</span></span>
       <span class="meta" id="viking-meta">Viking Orbiter colour images, MDIM 2.1, down to ~330 m/px. Streamed live from NASA Mars Trek; needs internet.</span></label>
@@ -91,15 +91,15 @@
       <span class="meta">Optional, off by default. Mars Odyssey daytime infrared mosaic, down to ~80 m/px, blended at 70% over Viking when zoomed in. Brightness is surface temperature, not visible colour.</span></label>
     <label class="layer sub"><input type="checkbox" id="l-ctxg">
       <span class="name">CTX ~5 m, global<span class="badge b-src">SOURCE</span><span class="badge b-3p">THIRD-PARTY HOST</span></span>
-      <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Optional, off by default: mixing its tiles with Viking can look patchy in tilted views. Colourised with Viking unless "Colourise CTX with Viking" is off; limited to 70° S–70° N.</span></label>
+      <span class="meta" id="ctxg-meta">NASA MRO CTX images, Caltech Murray Lab mosaic, down to ~5 m/px over ~99% of Mars when zoomed in. Served by Esri ArcGIS (astro.arcgis.com), not NASA. Uncontrolled: can be offset by tens of metres from MOLA. Optional, off by default: mixing its tiles with Viking can look patchy in tilted views. Colourised with Viking unless "Colourise CTX with Viking" is off; limited to 70Â° Sâ€“70Â° N.</span></label>
     <label class="layer"><input type="checkbox" id="l-elev">
       <span class="name">Elevation colour<span class="badge b-der">DERIVED</span></span>
-      <span class="meta">Colour gradient from MOLA elevation over the whole planet (the same heights as the terrain), drawn over the imagery so its detail shows through. Jezero's 1° box adds a hillshade.</span></label>
+      <span class="meta">Colour gradient from MOLA elevation over the whole planet (the same heights as the terrain), drawn over the imagery so its detail shows through. Jezero's 1Â° box adds a hillshade.</span></label>
     <div class="row sub" id="row-tint"><span class="lbl" style="width:auto">Range:</span>
       <select id="tint-range" aria-label="Elevation colour range" style="flex:1">
         <option value="view" selected>This view (auto-stretch)</option>
         <option value="zone">Selected site</option>
-        <option value="planet">Whole planet (−8.2 to +21.2 km)</option>
+        <option value="planet">Whole planet (âˆ’8.2 to +21.2 km)</option>
       </select></div>
     <div class="row sub"><span class="lbl" style="width:auto">Opacity:</span>
       <input id="tint-op" type="range" min="20" max="100" step="5" value="65" aria-label="Elevation colour opacity" style="flex:1">
@@ -109,7 +109,7 @@
       <span class="meta" id="ctx-meta">MRO Context Camera orthomosaic (USGS for Mars 2020).</span></label>
     <label class="layer sub" id="row-ctx-colour"><input type="checkbox" id="l-ctx-colour" checked>
       <span class="name">Colourise CTX with Viking<span class="badge b-der">DERIVED</span></span>
-      <span class="meta" id="ctx-colour-meta">On by default: near (sharp CTX) and far (Viking) ground then share Viking's colour, so there are no grey/colour seams at zoom-level boundaries. Colour from Viking, 5–6 m detail from CTX. Off: the raw greyscale CTX as recorded.</span></label>
+      <span class="meta" id="ctx-colour-meta">On by default: near (sharp CTX) and far (Viking) ground then share Viking's colour, so there are no grey/colour seams at zoom-level boundaries. Colour from Viking, 5â€“6 m detail from CTX. Off: the raw greyscale CTX as recorded.</span></label>
     <label class="layer"><input type="checkbox" id="l-cov" checked>
       <span class="name">DEM &amp; CTX coverage<span class="badge b-ovl">OVERLAY</span></span>
       <span class="meta">Outlines: MOLA crop (blue), CTX footprint (white, dashed).</span></label>
@@ -118,19 +118,19 @@
       <span class="meta">100 km radius around the site marker.</span></label>
     <label class="layer" id="row-ez"><input type="checkbox" id="l-ez" checked>
       <span class="name">Exploration Zones (NASA)<span class="badge b-ovl">OVERLAY</span></span>
-      <span class="meta" id="ez-meta">NASA's candidate human landing sites (2015 workshop): 38 cyan markers plus Jezero. Click one for details, or pick it under View → Site.</span></label>
+      <span class="meta" id="ez-meta">NASA's candidate human landing sites (2015 workshop): 38 cyan markers plus Jezero. Click one for details, or pick it under View â†’ Site.</span></label>
     <label class="layer sub" id="row-ez-img"><input type="checkbox" id="l-ez-img" checked>
-      <span class="name">Zone CTX images (5–80 m)<span class="badge b-src">SOURCE</span></span>
+      <span class="name">Zone CTX images (5â€“80 m)<span class="badge b-src">SOURCE</span></span>
       <span class="meta">USGS CTX mosaic of the selected zone (NASA MRO CTX), ~40 m/px over the zone plus a ~30 km patch at the full ~5 m (like Jezero's), coloured with Viking; ~80 m grey when "Colourise CTX with Viking" is off. Loads for the zone you select.</span></label>
     <label class="layer sub" id="row-ez-stream"><input type="checkbox" id="l-ez-stream" checked>
       <span class="name">Zone CTX ~5 m, streamed<span class="badge b-src">SOURCE</span></span>
-      <span class="meta">The selected zone's whole CTX mosaic at full resolution, read tile by tile from the USGS bucket for what is on screen when you zoom in (~20–5 m/px). Sharpens in over the 40 m layer as tiles arrive. Colour mode only.</span></label>
+      <span class="meta">The selected zone's whole CTX mosaic at full resolution, read tile by tile from the USGS bucket for what is on screen when you zoom in (~20â€“5 m/px). Sharpens in over the 40 m layer as tiles arrive. Colour mode only.</span></label>
     <label class="layer" id="row-names"><input type="checkbox" id="l-names" checked>
       <span class="name">Place names (IAU)<span class="badge b-ovl">OVERLAY</span></span>
       <span class="meta" id="names-meta">Official names from the IAU/USGS Gazetteer of Planetary Nomenclature. Larger features show from farther away. Click a name for details.</span></label>
     <label class="layer"><input type="checkbox" id="l-grid" checked>
       <span class="name">Lat/lon grid<span class="badge b-ovl">OVERLAY</span></span>
-      <span class="meta">Planetocentric latitude, east longitude 0–360°. Spacing adapts to zoom.</span></label>
+      <span class="meta">Planetocentric latitude, east longitude 0â€“360Â°. Spacing adapts to zoom.</span></label>
 
     <h2>Legend</h2>
     <div class="legend">
@@ -141,7 +141,7 @@
       <div class="lg-h">Hillshade <span class="badge b-der">DERIVED</span></div>
       <div class="hs-bar"></div>
       <div class="legend-ticks"><span>shadow</span><span>lit</span></div>
-      <div class="note">Simulated sunlight from the NW (azimuth 315°, altitude 45°). Not observed brightness.</div>
+      <div class="note">Simulated sunlight from the NW (azimuth 315Â°, altitude 45Â°). Not observed brightness.</div>
       <div class="lg-h">CTX imagery <span class="badge b-src">SOURCE</span></div>
       <div class="note" style="margin-top:0">CTX is a single-band camera, so its images are greyscale: brightness of the real
         surface, 6 m/px. "Colourise with Viking" adds hue from the much coarser Viking colour mosaic; that colour
@@ -157,7 +157,7 @@
         <span style="font:600 11px Roboto,sans-serif;text-align:center">Aa</span><span>Place name (click for details)</span>
       </div>
     </div>
-    <div id="status" role="status">Loading data…</div>
+    <div id="status" role="status">Loading dataâ€¦</div>
   </aside>
 
   <div id="mapwrap">
@@ -172,7 +172,7 @@
     </div>
     <div id="zoom" class="ctl" role="group" aria-label="Zoom">
       <button id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
-      <button id="zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+      <button id="zoom-out" aria-label="Zoom out" title="Zoom out">âˆ’</button>
       <button id="b-reset" aria-label="Reset view" title="Reset: overview of the selected site, north up, 3D">
         <svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>
     </div>
@@ -185,9 +185,9 @@
     </button>
     <div id="help" class="ctl"><button id="help-btn" aria-label="Camera controls help" title="Camera controls">?</button></div>
     <div id="hint" class="card" role="note">
-      <b>Double-click anywhere</b> to fly there (again to go closer) · drag to pan · scroll or right-drag to zoom ·
+      <b>Double-click anywhere</b> to fly there (again to go closer) Â· drag to pan Â· scroll or right-drag to zoom Â·
       Ctrl-drag or middle-drag to tilt and rotate
-      <button class="x" id="hint-x" aria-label="Close">×</button>
+      <button class="x" id="hint-x" aria-label="Close">Ã—</button>
     </div>
     <div id="maptype" class="ctl" role="group" aria-label="Map type">
       <button id="mt-elev">Elevation</button>
@@ -199,42 +199,42 @@
     <div id="cards">
       <section class="card" id="ez" hidden>
         <div class="hd"><div><h3 id="ez-name"></h3><div class="sub">NASA candidate human Exploration Zone</div></div>
-          <button class="x" data-close="ez" aria-label="Close">×</button></div>
+          <button class="x" data-close="ez" aria-label="Close">Ã—</button></div>
         <dl id="ez-dl"></dl>
         <div class="actions"><button id="ez-fly">Fly here</button><a id="ez-link" target="_blank" rel="noopener"
-          style="flex:1;display:grid;place-items:center;font-size:13px;color:var(--blue)">Source mosaic ↗</a></div>
+          style="flex:1;display:grid;place-items:center;font-size:13px;color:var(--blue)">Source mosaic â†—</a></div>
       </section>
       <section class="card" id="feat" hidden>
         <div class="hd"><div><h3 id="feat-name"></h3><div class="sub" id="feat-sub"></div></div>
-          <button class="x" data-close="feat" aria-label="Close">×</button></div>
+          <button class="x" data-close="feat" aria-label="Close">Ã—</button></div>
         <dl id="feat-dl"></dl>
         <div class="actions"><button id="feat-fly">Fly here</button><a id="feat-link" target="_blank" rel="noopener"
-          style="flex:1;display:grid;place-items:center;font-size:13px;color:var(--blue)">Gazetteer page ↗</a></div>
+          style="flex:1;display:grid;place-items:center;font-size:13px;color:var(--blue)">Gazetteer page â†—</a></div>
       </section>
       <section class="card" id="site" hidden>
-        <div class="hd"><div><h3>Jezero crater</h3><div class="sub">Site marker · approximate crater centre</div></div>
-          <button class="x" data-close="site" aria-label="Close">×</button></div>
+        <div class="hd"><div><h3>Jezero crater</h3><div class="sub">Site marker Â· approximate crater centre</div></div>
+          <button class="x" data-close="site" aria-label="Close">Ã—</button></div>
         <dl id="site-dl"></dl>
       </section>
       <section class="card" id="insp" hidden>
         <div class="hd"><div><h3>Terrain inspector</h3><div class="sub">Clicked point</div></div>
-          <button class="x" data-close="insp" aria-label="Close">×</button></div>
+          <button class="x" data-close="insp" aria-label="Close">Ã—</button></div>
         <dl id="insp-dl"></dl>
         <div class="actions"><button id="insp-fly">Fly here</button><button id="insp-orbit">Orbit this point</button></div>
       </section>
     </div>
 
     <div id="toast" class="card" hidden role="status"></div>
-    <div id="scale" hidden><span id="scale-label">—</span><div id="scalebar"></div></div>
+    <div id="scale" hidden><span id="scale-label">â€”</span><div id="scalebar"></div></div>
 
     <section id="tour" class="card" hidden aria-live="polite">
       <div class="step" id="t-step"></div>
       <h3 id="t-title"></h3>
       <p id="t-text"></p>
       <div class="tctl">
-        <button id="t-prev" aria-label="Previous viewpoint">◀</button>
-        <button id="t-play" aria-label="Pause">❚❚</button>
-        <button id="t-next" aria-label="Next viewpoint">▶</button>
+        <button id="t-prev" aria-label="Previous viewpoint">â—€</button>
+        <button id="t-play" aria-label="Pause">âšâš</button>
+        <button id="t-next" aria-label="Next viewpoint">â–¶</button>
         <button id="t-exit">Exit</button>
         <div class="dots" id="t-dots"></div>
       </div>
@@ -242,6 +242,7 @@
   </div>
 </div>
 
-<script type="module" src="js/main.js"></script>
+
 </body>
 </html>
+

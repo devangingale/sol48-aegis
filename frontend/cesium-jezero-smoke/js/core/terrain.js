@@ -1,4 +1,5 @@
-import { fromArrayBuffer } from 'https://cdn.jsdelivr.net/npm/geotiff@3.0.5/+esm';
+import { GEOTIFF_VERSION } from '../config.js';
+const { fromArrayBuffer } = await import(`https://cdn.jsdelivr.net/npm/geotiff@${GEOTIFF_VERSION}/+esm`);
 import {
   R_MARS, BOX, SITE, POC_QGIS_DATA, GLOBAL_URL, DTM_URL,
   DTM_FEATHER, FEATHER, MOLA_NODATA, m2deg

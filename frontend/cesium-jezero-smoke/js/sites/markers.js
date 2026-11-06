@@ -1,5 +1,6 @@
 import { SITES_URL, SITE, BOX, CTX, LANDING, R_MARS } from '../config.js';
-import { viewer, scene, camera, ell, $, lonMidpoint } from '../core/viewer.js';
+import { viewer, scene, camera, ell, $ } from '../core/viewer.js';
+import { circularMidpoint } from '../coordinates.js';
 import { height } from '../core/terrain.js';
 import { declutter } from '../overlays/names.js';
 
@@ -98,12 +99,12 @@ export const ezRingEnt = viewer.entities.add({
   }
 });
 
-export function placeSites() {
+export function placeSites(heightFn = height) {
   const exag = scene.verticalExaggeration, on = $('l-terrain')?.checked;
   for (const s of ezSites) {
     if (s.label && s.point) {
       s.label.position = s.point.position =
-        C.Cartesian3.fromDegrees(s.lon, s.lat, (on ? height(s.lon, s.lat) * exag : 0) + 300, ell);
+        C.Cartesian3.fromDegrees(s.lon, s.lat, (on ? heightFn(s.lon, s.lat) * exag : 0) + 300, ell);
     }
   }
 }
@@ -122,7 +123,7 @@ export async function loadEzSites() {
 
   for (const s of ezSites) {
     // Antimeridian circular mean bug fix (review #4)
-    s.lon = lonMidpoint(s.w, s.e);
+    s.lon = circularMidpoint(s.w, s.e);
     s.lat = (s.s + s.n) / 2;
     s.label = ezLabels.add({
       id: { ezId: s.id }, text: s.name, font: '600 13px Roboto, system-ui, sans-serif',

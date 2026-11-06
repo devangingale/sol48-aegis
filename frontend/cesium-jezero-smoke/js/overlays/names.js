@@ -54,11 +54,11 @@ export async function loadNames(ezSites = []) {
   return names;
 }
 
-export function placeNames(placeSitesCallback) {
+export function placeNames(placeSitesCallback, heightFn = height) {
   if (placeSitesCallback) placeSitesCallback();
   const exag = scene.verticalExaggeration, on = $('l-terrain')?.checked;
   for (const [label, f] of nameRefs) {
-    label.position = C.Cartesian3.fromDegrees(f.lon, f.lat, (on ? height(f.lon, f.lat) * exag : 0) + 400, ell);
+    label.position = C.Cartesian3.fromDegrees(f.lon, f.lat, (on ? heightFn(f.lon, f.lat) * exag : 0) + 400, ell);
   }
 }
 
@@ -66,13 +66,13 @@ export let labelRects = [];
 export const rectsOverlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const lastView = new C.Matrix4();
 
-export function declutter(ezSites = [], force = false) {
+export function declutter(ezSites = [], force = false, heightFn = height) {
   if (!force && C.Matrix4.equalsEpsilon(lastView, camera.viewMatrix, 1e-9)) return;
   C.Matrix4.clone(camera.viewMatrix, lastView);
   const w = scene.canvas.clientWidth, h = scene.canvas.clientHeight;
   const occ = scene.mode === C.SceneMode.SCENE3D ? new C.EllipsoidalOccluder(ell, camera.positionWC) : null;
   const rects = [];
-  const sitePos = C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, ($('l-terrain')?.checked ? height(SITE.lon, SITE.lat) * scene.verticalExaggeration : 0), ell);
+  const sitePos = C.Cartesian3.fromDegrees(SITE.lon, SITE.lat, ($('l-terrain')?.checked ? heightFn(SITE.lon, SITE.lat) * scene.verticalExaggeration : 0), ell);
   const sp = C.SceneTransforms.worldToWindowCoordinates(scene, sitePos);
   if (sp) rects.push({ x: sp.x - 34, y: sp.y - 34, w: 68, h: 44 });
 
@@ -123,7 +123,10 @@ export function showFeature(i) {
     <dt>Type</dt><dd>${f.t}</dd>
     <dt>Diameter</dt><dd>${f.d ? f.d.toLocaleString('en-US') + ' km' : '—'}</dd>
     <dt>Centre</dt><dd>${fmtLat(f.lat)}<br>${fmtLon(f.lon)}</dd>
-    <dt>Named after</dt><dd style="font-family:inherit">${f.o ? f.o.replace(/</g, '&lt;') : '—'}</dd>`;
+    <dt>Named after</dt><dd style="font-family:inherit">${f.o ? f.o.replace(/</g, '&lt;') : '—'}</dd>
+    <dt>Status</dt><dd style="font-family:inherit">${f.a}${f.y ? ', ' + f.y : ''}</dd>
+    <dt>Source</dt><dd style="font-family:inherit">IAU / USGS Gazetteer of Planetary Nomenclature</dd>`;
+  $('feat-link').href = f.u || 'https://planetarynames.wr.usgs.gov/';
   $('feat').hidden = false;
 }
 
