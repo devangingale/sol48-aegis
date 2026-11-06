@@ -1,2 +1,2 @@
-// Route card UI will be implemented in a later frontend stage.
+// Stub for F-2: route card UI.
 export {};

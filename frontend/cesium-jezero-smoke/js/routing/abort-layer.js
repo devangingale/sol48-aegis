@@ -1,2 +1,2 @@
-// Abort-map overlay will be implemented in a later frontend stage.
+// Stub for F-2: abort-map overlay.
 export {};

@@ -41,7 +41,33 @@ The page is served over HTTP (ES modules and Cesium CDN assets do not work from 
 # Open http://127.0.0.1:8766/frontend/cesium-jezero-smoke/
 ```
 
-The HTML shell and BAGIS-style UI stay in `index.html`; styles are in `css/main.css`, `css/panel.css`, and `css/viewer.css`. `js/bootstrap.js` loads the Cesium version pinned in `js/config.js`; `js/entry.js` waits for it before importing `js/main.js`. The application entry uses the shared viewer from `js/core/viewer.js` and terrain/data functions from `js/core/terrain.js`; grid and place-name overlays are wired from `js/overlays/grid.js` and `js/overlays/names.js`. `js/config.js` centralizes Mars/data/CDN settings, and `js/coordinates.js` contains longitude helpers used by the Node unit test. Worker source is in `workers/ctx-worker.js` and `workers/zone-stream-worker.js`. The `js/core/layers.js` and `js/sites/` files contain preparatory component extraction but are not yet wired into the entry point; camera controls, guided tour, and inspector logic still live in `js/main.js`. Routing and conditions modules are documented stubs for later stages.
+The HTML shell and BAGIS-style UI stay in `index.html`; styles are in `css/main.css`, `css/panel.css`, and `css/viewer.css`.
+
+### JavaScript module map
+
+Every runtime file under `js/` and `workers/` is either live (imported or started by the entry point) or an intentional stage stub:
+
+| File | Status | Role |
+|---|---|---|
+| `js/bootstrap.js` | live | Loads pinned Cesium and signals readiness. |
+| `js/entry.js` | live | Waits for Cesium and imports `main.js`. |
+| `js/config.js` | live | Mars constants, data roots, and CDN versions. |
+| `js/main.js` | live | Page runtime: layers, sites/markers/cards, camera controls, tour, inspector. |
+| `js/core/viewer.js` | live | Cesium Mars viewer and shared view helpers. |
+| `js/core/terrain.js` | live | Terrain loading and sampling. |
+| `js/coordinates.js` | live | Circular longitude midpoint helper. |
+| `js/overlays/grid.js` | live | Latitude/longitude grid. |
+| `js/overlays/names.js` | live | Gazetteer labels and decluttering. |
+| `js/sites/sites-store.js` | stub | F-2 engine site ingestion and ranking. |
+| `js/routing/router-client.js` | stub | F-2 walking router bridge. |
+| `js/routing/route-card.js` | stub | F-2 route card. |
+| `js/routing/abort-layer.js` | stub | F-2 abort map. |
+| `js/overlays/conditions.js` | stub | F-2 conditions and dose overlays. |
+| `workers/ctx-worker.js` | live | Global CTX tile composition; started by `main.js`. |
+| `workers/zone-stream-worker.js` | live | Zone CTX range reads; started by `main.js`. |
+| `workers/router-worker.js` | stub | F-2 walking router worker. |
+
+The prior `js/core/layers.js`, `js/sites/markers.js`, and `js/sites/site-card.js` were preparatory duplicates. Their implementations stay live in `js/main.js`, where layer toggles and site selection also connect to tour/camera behavior; one-line pointers mark those sections. The duplicate files were removed so each implementation has one source.
 
 Engine outputs are staged under ignored `data/engine/` as links, never copied. From PowerShell, run `frontend/cesium-jezero-smoke/stage-engine-data.ps1`; pass `-AegisRoot` if the repository root differs from `D:\NASA - P11`. On Windows, directories use junctions and individual files use hard links when creating a file symlink would require administrator privileges. On POSIX, run `AEGIS_ROOT=/path/to/repo frontend/cesium-jezero-smoke/stage-engine-data.sh`.
 

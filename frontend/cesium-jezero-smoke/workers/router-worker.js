@@ -1,5 +1,5 @@
 /**
- * Sol 48 / AEGIS Walking Router Web Worker (Stub)
+ * Stub for F-2: Sol 48 / AEGIS Walking Router Web Worker.
  * 
  * Future Stages (W7 / Rover & Walking Pathfinding) will mount the A* pathfinding
  * algorithm over high-resolution elevation and hazard masks here.

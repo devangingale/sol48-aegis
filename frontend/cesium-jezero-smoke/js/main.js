@@ -317,6 +317,7 @@ function pickDeg(win) {
   return c && { lon: C.Math.toDegrees(c.longitude), lat: C.Math.toDegrees(c.latitude) };
 }
 
+// Live layer implementations stay together here; the unused preparatory js/core/layers.js copy was removed.
 // ---------- Layers ----------
 const bind = (id, fn) => { const el = $(id); el.onchange = () => fn(el.checked); fn(el.checked); };
 bind('l-terrain', on => { viewer.terrainProvider = on ? terrainProvider : flatTerrain; });
@@ -470,6 +471,8 @@ $('site-dl').innerHTML = `
   <dt>Relief here</dt><dd>${dtm ? 'CTX DTM 20 m' : 'MOLA 463 m'}<small>${dtm
     ? 'Mars 2020 CTX elevation model, same footprint as the image' : 'Run fetch-ctx-dtm.sh for 20 m relief'}</small></dd>`;
 
+// Live site loading, marker entities, and imagery are kept here because their selection callbacks also drive
+// camera controls and the guided tour; unused preparatory js/sites/markers.js and site-card.js copies were removed.
 // ---------- Exploration Zones ----------
 // NASA's candidate human landing sites with a USGS CTX mosaic each (fetch-ez-sites.sh). Jezero is skipped
 // here: it has its own, more detailed data. Markers and labels are primitives so the de-clutter can

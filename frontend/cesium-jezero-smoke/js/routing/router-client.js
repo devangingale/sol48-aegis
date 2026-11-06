@@ -1,2 +1,2 @@
-// Walking router worker bridge will be implemented in a later frontend stage.
+// Stub for F-2: walking router worker bridge.
 export {};

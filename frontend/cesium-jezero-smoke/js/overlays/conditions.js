@@ -1,2 +1,2 @@
-// Conditions and dose overlays will be implemented in a later frontend stage.
+// Stub for F-2: conditions and dose overlays.
 export {};
