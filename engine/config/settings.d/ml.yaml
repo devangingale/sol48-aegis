@@ -1,0 +1,49 @@
+ml_unlabelled_cap:
+  value: 300000
+  unit: cells
+  baseline: maximum unlabelled training cells per PU fit
+  source: task specification §7a
+  status: team_assumption
+ml_spatial_block_deg:
+  value: 20
+  unit: degrees
+  baseline: latitude-longitude spatial block width for ML cross-validation
+  source: task specification §7a
+  status: team_assumption
+ml_seed:
+  value: 42
+  unit: integer
+  baseline: fixed reproducibility seed
+  source: task specification §7a
+  status: team_assumption
+ml_bagging_submodels:
+  value: 80
+  unit: count
+  baseline: number of balanced bagging sub-models
+  source: team_assumption in B-ML-FIX2
+  status: team_assumption
+ml_bagging_sub_ratio:
+  value: 2.0
+  unit: ratio
+  baseline: ratio of unlabelled to positive samples in each bagging partition
+  source: team_assumption in B-ML-FIX2
+  status: team_assumption
+ml_bagging_pos_sample_frac:
+  value: 0.8
+  unit: fraction
+  baseline: fraction of positives sampled per sub-model for out-of-bag calibration
+  source: team_assumption in B-ML-FIX2
+  status: team_assumption
+ml_tree_max_depth:
+  value: 6
+  unit: levels
+  baseline: maximum depth for bagging decision trees
+  source: team_assumption in B-ML-FIX2
+  status: team_assumption
+ml_tree_min_samples_leaf:
+  value: 3
+  unit: samples
+  baseline: minimum leaf samples for bagging decision trees
+  source: team_assumption in B-ML-FIX2
+  status: team_assumption
+
