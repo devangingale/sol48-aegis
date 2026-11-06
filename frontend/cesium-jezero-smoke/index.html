@@ -432,23 +432,43 @@ const m2deg = m => m / R_MARS * 180 / Math.PI;
 const CTX = { w: m2deg(CTX_M.ulx), e: m2deg(CTX_M.lrx), s: m2deg(CTX_M.lry), n: m2deg(CTX_M.uly) };
 
 async function readTif(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-  const tif = await fromArrayBuffer(await res.arrayBuffer());
-  const img = await tif.getImage();
-  const [band] = await img.readRasters();
-  return { data: band, w: img.getWidth(), h: img.getHeight() };
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      console.info(`[smoke] Optional raster not found (${url}): HTTP ${res.status}`);
+      return null;
+    }
+    const tif = await fromArrayBuffer(await res.arrayBuffer());
+    const img = await tif.getImage();
+    const [band] = await img.readRasters();
+    return { data: band, w: img.getWidth(), h: img.getHeight() };
+  } catch (e) {
+    console.info(`[smoke] Optional raster not loaded (${url}):`, e.message);
+    return null;
+  }
 }
 
 // Devang's POC files, read in place; serve the repo root so this path resolves
 const DATA = '../../poc-qgis/';
-const [dem, hs] = await Promise.all([readTif(DATA + 'jezero_dem_poc.tif'), readTif(DATA + 'jezero_hillshade_poc.tif')]);
-let min = Infinity, max = -Infinity, sum = 0;
-for (const v of dem.data) { if (v < min) min = v; if (v > max) max = v; sum += v; }
-const mean = sum / dem.data.length;
+let dem = null, hs = null;
+let min = -2500, max = -2100, mean = -2400;
+try {
+  const [d, h] = await Promise.all([readTif(DATA + 'jezero_dem_poc.tif'), readTif(DATA + 'jezero_hillshade_poc.tif')]);
+  if (d && h) {
+    dem = d; hs = h;
+    min = Infinity; max = -Infinity; let sum = 0;
+    for (const v of dem.data) { if (v < min) min = v; if (v > max) max = v; sum += v; }
+    mean = sum / dem.data.length;
+  } else {
+    console.info('[smoke] Optional Jezero POC DEM/hillshade not loaded (files missing)');
+  }
+} catch (e) {
+  console.info('[smoke] Optional Jezero POC DEM/hillshade not loaded:', e.message);
+}
 
 // Bilinear sample at pixel centres, clamped to the box edge
 function sampleDem(lon, lat) {
+  if (!dem) return NaN;
   const fx = (lon - BOX.w) / (BOX.e - BOX.w) * dem.w - 0.5;
   const fy = (BOX.n - lat) / (BOX.n - BOX.s) * dem.h - 0.5;
   const cx = Math.min(Math.max(fx, 0), dem.w - 1), cy = Math.min(Math.max(fy, 0), dem.h - 1);
@@ -463,7 +483,7 @@ function sampleDem(lon, lat) {
 const GLOBAL_URL = 'data/mola_global_7km.tif';
 const MOLA_NODATA = -32768;
 let globalDem = null;
-try { globalDem = await readTif(GLOBAL_URL); } catch (e) { console.warn('[smoke] global MOLA grid not loaded:', e.message); }
+try { globalDem = await readTif(GLOBAL_URL); } catch (e) { console.info('[smoke] global MOLA grid not loaded:', e.message); }
 const globalKm = globalDem ? 2 * Math.PI * R_MARS / globalDem.w / 1000 : 0;
 
 // 20 m CTX elevation model under the Jezero CTX image (fetch-ctx-dtm.sh): Mars 2020 TRN product from
@@ -473,12 +493,15 @@ const DTM_URL = 'data/jezero_ctx_dtm_20m.tif', DTM_FEATHER = 0.02;   // ≈ 1.2 
 let dtm = null, dtmOn = true;
 try {
   const res = await fetch(DTM_URL);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const img = await (await fromArrayBuffer(await res.arrayBuffer())).getImage();
-  const [band] = await img.readRasters();
-  const [x0, y0, x1, y1] = img.getBoundingBox();
-  dtm = { data: band, w: img.getWidth(), h: img.getHeight(), box: { w: m2deg(x0), e: m2deg(x1), s: m2deg(y0), n: m2deg(y1) } };
-} catch (e) { console.warn('[smoke] CTX DTM not loaded:', e.message); }
+  if (!res.ok) {
+    console.info(`[smoke] Optional CTX DTM not found (${DTM_URL}): HTTP ${res.status}`);
+  } else {
+    const img = await (await fromArrayBuffer(await res.arrayBuffer())).getImage();
+    const [band] = await img.readRasters();
+    const [x0, y0, x1, y1] = img.getBoundingBox();
+    dtm = { data: band, w: img.getWidth(), h: img.getHeight(), box: { w: m2deg(x0), e: m2deg(x1), s: m2deg(y0), n: m2deg(y1) } };
+  }
+} catch (e) { console.info('[smoke] CTX DTM not loaded:', e.message); }
 function sampleDtm(lon, lat) {
   const { data, w, h, box } = dtm;
   const fx = Math.min(Math.max((lon - box.w) / (box.e - box.w) * w - 0.5, 0), w - 1);
@@ -652,7 +675,7 @@ function featherWeight(lon, lat) {
   return Math.min(Math.max(d / FEATHER, 0), 1);
 }
 function height(lon, lat, spacing) {
-  const t = featherWeight(lon, lat);
+  const t = dem ? featherWeight(lon, lat) : 0;
   let z;
   if (t === 0) z = baseHeight(lon, lat);
   else if (t === 1) z = sampleDem(lon, lat);
@@ -1104,26 +1127,35 @@ function ramp(t) {
   }
   return STOPS[STOPS.length - 1][1];
 }
-// 1 px transparent border, so Cesium's clamp-to-edge sampling outside the box is transparent
-const cv = document.createElement('canvas');
-cv.width = dem.w + 2; cv.height = dem.h + 2;
-const ctx = cv.getContext('2d');
-const img = ctx.createImageData(dem.w, dem.h);
-for (let k = 0; k < dem.data.length; k++) {
-  const rgb = ramp((dem.data[k] - min) / (max - min));
-  const shade = Math.min(1.25, 0.25 + hs.data[k] / 255);
-  for (let c = 0; c < 3; c++) img.data[4 * k + c] = Math.min(255, rgb[c] * shade);
-  // Fade the drape over the same edge band as the terrain, at this pixel's centre
-  const i = k % dem.w, j = Math.floor(k / dem.w);
-  const lon = BOX.w + (i + 0.5) * (BOX.e - BOX.w) / dem.w, lat = BOX.n - (j + 0.5) * (BOX.n - BOX.s) / dem.h;
-  img.data[4 * k + 3] = Math.round(255 * featherWeight(lon, lat));
+let elevLayer = null;
+if (dem && hs) {
+  const cv = document.createElement('canvas');
+  cv.width = dem.w + 2; cv.height = dem.h + 2;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(dem.w, dem.h);
+  for (let k = 0; k < dem.data.length; k++) {
+    const rgb = ramp((dem.data[k] - min) / (max - min));
+    const shade = Math.min(1.25, 0.25 + hs.data[k] / 255);
+    for (let c = 0; c < 3; c++) img.data[4 * k + c] = Math.min(255, rgb[c] * shade);
+    // Fade the drape over the same edge band as the terrain, at this pixel's centre
+    const i = k % dem.w, j = Math.floor(k / dem.w);
+    const lon = BOX.w + (i + 0.5) * (BOX.e - BOX.w) / dem.w, lat = BOX.n - (j + 0.5) * (BOX.n - BOX.s) / dem.h;
+    img.data[4 * k + 3] = Math.round(255 * featherWeight(lon, lat));
+  }
+  ctx.putImageData(img, 1, 1);
+  const px = (BOX.e - BOX.w) / dem.w, py = (BOX.n - BOX.s) / dem.h;
+  elevLayer = viewer.imageryLayers.addImageryProvider(new C.SingleTileImageryProvider({
+    url: cv.toDataURL(), rectangle: C.Rectangle.fromDegrees(BOX.w - px, BOX.s - py, BOX.e + px, BOX.n + py),
+    tileWidth: cv.width, tileHeight: cv.height, ellipsoid: ell,
+  }));
+} else {
+  console.info('[smoke] Jezero elevation drape skipped (POC DEM missing)');
+  if ($('l-elev')) {
+    $('l-elev').checked = false;
+    $('l-elev').disabled = true;
+    $('l-elev').parentElement?.classList.add('disabled');
+  }
 }
-ctx.putImageData(img, 1, 1);
-const px = (BOX.e - BOX.w) / dem.w, py = (BOX.n - BOX.s) / dem.h;
-const elevLayer = viewer.imageryLayers.addImageryProvider(new C.SingleTileImageryProvider({
-  url: cv.toDataURL(), rectangle: C.Rectangle.fromDegrees(BOX.w - px, BOX.s - py, BOX.e + px, BOX.n + py),
-  tileWidth: cv.width, tileHeight: cv.height, ellipsoid: ell,
-}));
 
 // CTX texture on top. fetch-ctx.sh already added the 1 px transparent border, so the
 // rectangle is grown by one source pixel on each side.
@@ -1135,9 +1167,19 @@ const ctxRect = (() => {
 })();
 async function addCtx(url, credit) {
   try {
-    const provider = await C.SingleTileImageryProvider.fromUrl(url, { rectangle: ctxRect, ellipsoid: ell, credit });
+    const res = await fetch(url);
+    if (!res.ok) {
+      console.info(`[smoke] Optional local raster not found (${url}): HTTP ${res.status}`);
+      return null;
+    }
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const provider = await C.SingleTileImageryProvider.fromUrl(blobUrl, { rectangle: ctxRect, ellipsoid: ell, credit });
     return viewer.imageryLayers.addImageryProvider(provider);
-  } catch (e) { return null; }
+  } catch (e) {
+    console.info(`[smoke] Optional local raster not loaded (${url}):`, e.message);
+    return null;
+  }
 }
 const ctxGreyLayer = await addCtx(CTX_URL, 'CTX: NASA/JPL/MSSS, mosaic USGS Astrogeology');
 const ctxColourLayer = await addCtx(CTX_COLOUR_URL,
@@ -1268,7 +1310,7 @@ const tintMat = C.Material.fromType('ElevationRamp', { image: rampCanvas, minimu
 function applyTint() {
   const on = $('l-elev').checked && $('l-terrain').checked;
   scene.globe.material = on ? tintMat : undefined;
-  elevLayer.show = $('l-elev').checked;                         // Jezero's hillshaded 1° box
+  if (elevLayer) elevLayer.show = $('l-elev').checked;                         // Jezero's hillshaded 1° box
   $('row-tint').classList.toggle('disabled', !$('l-elev').checked);
 }
 // Heights in the current view (or the selected site), 2nd–98th percentile, so the colours always span it
@@ -1357,14 +1399,14 @@ const siteElev = sampleDem(SITE.lon, SITE.lat);
 $('site-dl').innerHTML = `
   <dt>Latitude</dt><dd>${fmtLat(SITE.lat)}</dd>
   <dt>Longitude</dt><dd>${fmtLon(SITE.lon)}</dd>
-  <dt>Elevation ${badge('src', 'MOLA')}</dt><dd>${fmtM(siteElev)}
+  <dt>Elevation ${badge('src', 'MOLA')}</dt><dd>${siteElev === siteElev ? fmtM(siteElev) : '—'}
     <small>At the marker, bilinear between 463 m DEM posts. Relative to the MOLA areoid.</small></dd>
   <div class="kicker" style="grid-column:1/-1">Terrain (DEM)</div>
   <dt>Dataset</dt><dd>MGS MOLA MEGDR<small>NASA PDS Geosciences Node</small></dd>
   <dt>Resolution</dt><dd>463 m/px<small>128 px/degree</small></dd>
   <dt>Coverage</dt><dd>${BOX.w.toFixed(2)}–${BOX.e.toFixed(2)}° E<br>${BOX.s.toFixed(2)}–${BOX.n.toFixed(2)}° N
-    <small>1° × 1° crop, ≈${demEW.toFixed(0)} × ${demNS.toFixed(0)} km, ${dem.w} × ${dem.h} px</small></dd>
-  <dt>Elevation range</dt><dd>${fmtM(min)} to ${fmtM(max)}<small>Within this crop</small></dd>
+    <small>1° × 1° crop, ≈${demEW.toFixed(0)} × ${demNS.toFixed(0)} km${dem ? `, ${dem.w} × ${dem.h} px` : ' · not loaded'}</small></dd>
+  <dt>Elevation range</dt><dd>${dem ? `${fmtM(min)} to ${fmtM(max)}` : '—'}<small>Within this crop</small></dd>
   <div class="kicker" style="grid-column:1/-1">Imagery (CTX)</div>
   <dt>Dataset</dt><dd>MRO CTX orthomosaic<small>Mars 2020 TRN, USGS Astrogeology</small></dd>
   <dt>Resolution</dt><dd>6 m/px<small>${CTX_PX.w} × ${CTX_PX.h} px</small></dd>
@@ -1379,7 +1421,13 @@ $('site-dl').innerHTML = `
 // here: it has its own, more detailed data. Markers and labels are primitives so the de-clutter can
 // manage them; each site's ~80 m texture is only added while the camera is within EZ_NEAR.
 let ezSites = [];
-try { const r = await fetch('data/sites/sites.json', { cache: 'no-cache' }); if (r.ok) ezSites = (await r.json()).filter(s => s.id !== 'jezero'); } catch (e) {}
+try {
+  const r = await fetch('data/sites/sites.json', { cache: 'no-cache' });
+  if (r.ok) ezSites = (await r.json()).filter(s => s.id !== 'jezero');
+  else console.info('[smoke] Optional sites.json not found: HTTP ' + r.status);
+} catch (e) {
+  console.info('[smoke] Optional sites.json not loaded:', e.message);
+}
 const ezLabels = scene.primitives.add(new C.LabelCollection({ scene }));
 const ezPoints = scene.primitives.add(new C.PointPrimitiveCollection());
 const EZ_COLOR = C.Color.fromCssColorString('#5fe0ff');
@@ -1630,7 +1678,13 @@ $('sitesel').onchange = e => {
 // IAU/USGS Gazetteer (fetch-names.sh). Each name shows once the camera is within ~12x its feature's
 // diameter (120 km minimum). Jezero is skipped: the site marker already labels it.
 let names = [];
-try { const r = await fetch('data/mars_names.json'); if (r.ok) names = await r.json(); } catch (e) {}
+try {
+  const r = await fetch('data/mars_names.json');
+  if (r.ok) names = await r.json();
+  else console.info('[smoke] Optional mars_names.json not found: HTTP ' + r.status);
+} catch (e) {
+  console.info('[smoke] Optional mars_names.json not loaded:', e.message);
+}
 const nameLabels = scene.primitives.add(new C.LabelCollection({ scene }));
 const nameRefs = [];
 for (let i = 0; i < names.length; i++) {
@@ -1741,7 +1795,7 @@ function inspect(lon, lat) {
   inspected = { lon, lat };
   pickEnt.position = C.Cartesian3.fromDegrees(lon, lat, 0, ell);
   pickEnt.show = true;
-  const inDem = inBox(BOX, lon, lat), inCtx = inBox(CTX, lon, lat);
+  const inDem = dem && inBox(BOX, lon, lat), inCtx = inBox(CTX, lon, lat);
   const feathered = inDem && featherWeight(lon, lat) < 1;
   const cell = !inDem && detailOn && cellAt(lon, lat);
   const dz = dtm && dtmOn && inBox(dtm.box, lon, lat) ? sampleDtm(lon, lat) : NaN, inDtm = dz === dz;
@@ -2293,10 +2347,10 @@ syncMode();
 syncMapType();
 drawGrid();
 setTimeout(() => { if (!tour.on) goJezero(); }, 1500);
-status(`MOLA ${dem.w}×${dem.h} · names ${names.length} · global ${globalDem ? `${globalDem.w}×${globalDem.h}` : 'missing'} · CTX ${ctxLayer ? `${CTX_PX.w}×${CTX_PX.h}` : 'missing'} · Cesium ${C.VERSION}`);
+status(`MOLA ${dem ? `${dem.w}×${dem.h}` : 'missing'} · names ${names.length} · global ${globalDem ? `${globalDem.w}×${globalDem.h}` : 'missing'} · CTX ${ctxLayer ? `${CTX_PX.w}×${CTX_PX.h}` : 'missing'} · Cesium ${C.VERSION}`);
 if (!globalDem) $('terrain-meta').textContent =
   '3D relief for the Jezero crop only (463 m/px). Global grid not found: run fetch-mola-global.sh. Elsewhere the globe is a flat placeholder.';
-window.smoke = { viewer, dem: { min, max, mean }, inspect, startTour, stopTour, showStep, tour, setTool, ezSites, updateEzImagery };
+window.smoke = { viewer, dem: dem ? { min, max, mean } : null, inspect, startTour, stopTour, showStep, tour, setTool, ezSites, updateEzImagery };
 </script>
 </body>
 </html>
