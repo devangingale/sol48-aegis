@@ -71,7 +71,10 @@ def padded_grid_normals(sample, south: float, north: float, west: float, east: f
     lat = np.linspace(south - spacing, north + spacing, posts + 2)
     lon = np.linspace(west - spacing, east + spacing, posts + 2)
     lat_g, lon_g = np.meshgrid(np.clip(lat, -90, 90), lon, indexing="ij")
-    h = np.asarray(sample(lat_g, lon_g), dtype=np.float64)
+    if callable(sample):
+        h = np.asarray(sample(lat_g, lon_g), dtype=np.float64)
+    else:
+        h = np.asarray(sample, dtype=np.float64)
     if not np.isfinite(h).any():
         h[:] = 0
     else:

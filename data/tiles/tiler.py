@@ -259,14 +259,18 @@ def _build_one(task):
     z, x, y, output, posts, err_factor = task
     try:
         _, west, east, south, north = tile_bounds(z, x, y)
-        lat = np.linspace(south, north, posts)
-        lon = np.linspace(west, east, posts)
-        lat_g, lon_g = np.meshgrid(lat, lon, indexing="ij")
-        h = _sample_sources(z, lat_g, lon_g)
+        spacing = (east - west) / (posts - 1)
+        lat_pad = np.linspace(south - spacing, north + spacing, posts + 2)
+        lon_pad = np.linspace(west - spacing, east + spacing, posts + 2)
+        lat_pad_g, lon_pad_g = np.meshgrid(np.clip(lat_pad, -90, 90), lon_pad, indexing="ij")
+        h_pad = _sample_sources(z, lat_pad_g, lon_pad_g)
+        h = h_pad[1:-1, 1:-1]
         if not np.isfinite(h).any():
             return z, x, y, 0, 0, "no source pixels"
         h = np.where(np.isfinite(h), h, np.nanmean(h)).astype(np.float32)
-        normals = padded_grid_normals(lambda la, lo: _sample_sources(z, la, lo), south, north, west, east, posts)
+        lat_g = lat_pad_g[1:-1, 1:-1]
+        lon_g = lon_pad_g[1:-1, 1:-1]
+        normals = padded_grid_normals(h_pad, south, north, west, east, posts)
         mesh = _WORKER["martini"].mesh(_WORKER["martini"].errors(h), err_factor * _geometric_error(z))
         data = encode_mesh(lat_g, lon_g, h, mesh, normals)
         compressed = gzip.compress(data, compresslevel=6, mtime=0)
@@ -310,11 +314,13 @@ def _layer_record(path: Path, level_count: int, *, name: str, description: str) 
     layer_path = path / "layer.json"
     old = json.loads(layer_path.read_text(encoding="utf-8")) if layer_path.exists() else {}
     available = old.get("available", [])
-    if len(available) < level_count:
-        available.extend([] for _ in range(level_count - len(available)))
+    target_levels = max(level_count, len(available), int(old.get("maxzoom", 0)) + 1)
+    if len(available) < target_levels:
+        available.extend([] for _ in range(target_levels - len(available)))
+    max_zoom = target_levels - 1
     return {"tilejson": "2.1.0", "name": name, "version": "1.0.0", "format": "quantized-mesh-1.0",
             "scheme": "tms", "tiles": ["{z}/{x}/{y}.terrain"], "projection": "EPSG:4326",
-            "bounds": [-180, -90, 180, 90], "minzoom": 0, "maxzoom": level_count - 1,
+            "bounds": [-180, -90, 180, 90], "minzoom": 0, "maxzoom": max_zoom,
             "extensions": ["octvertexnormals"], "available": available, "gzip": True,
             "description": description}
 
@@ -377,12 +383,42 @@ def build_tileset(sources: list[DemSource], out_dir: str | Path, levels,
         posts = global_posts if level <= 5 else regional_posts
         tasks = []
         sizes = []
+        existing_sizes = {}
+        level_dir = output / str(level)
+        if level_dir.is_dir():
+            for x_entry in os.scandir(level_dir):
+                if x_entry.is_dir():
+                    try:
+                        x_val = int(x_entry.name)
+                    except ValueError:
+                        continue
+                    for f_entry in os.scandir(x_entry.path):
+                        if f_entry.name.endswith(".terrain"):
+                            try:
+                                y_val = int(f_entry.name[:-8])
+                                sz = f_entry.stat().st_size
+                                if sz > 0:
+                                    existing_sizes[(x_val, y_val)] = sz
+                            except (ValueError, OSError):
+                                pass
+
+        # Spot-check a random sample of ~200 existing tiles for decode validity
+        if existing_sizes:
+            import random
+            keys = list(existing_sizes.keys())
+            sample_count = min(200, len(keys))
+            sample_keys = random.sample(keys, sample_count) if len(keys) > sample_count else keys
+            for sx, sy in sample_keys:
+                tile_p = output / str(level) / str(sx) / f"{sy}.terrain"
+                if _existing_tile_sizes(tile_p) is None:
+                    existing_sizes.pop((sx, sy), None)
+
         for x, y in tiles:
-            existing = _existing_tile_sizes(output / str(level) / str(x) / f"{y}.terrain")
-            if existing is None:
-                tasks.append((level, x, y, str(output), posts, err_factor))
+            sz = existing_sizes.get((x, y))
+            if sz is not None:
+                sizes.append((sz, sz))
             else:
-                sizes.append(existing)
+                tasks.append((level, x, y, str(output), posts, err_factor))
         reused = len(sizes)
         t0 = time.perf_counter()
         errors = []

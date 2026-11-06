@@ -150,3 +150,27 @@ def test_worker_caps_gdal_cache_for_memory_budget(monkeypatch):
     tiler._worker_init([], posts=3)
 
     assert cache_limits == [256 * 1024 * 1024]
+
+
+def test_build_tileset_spot_checks_and_rebuilds_corrupted_tiles(monkeypatch, tmp_path):
+    lat, lon = np.meshgrid(np.linspace(-90, 0, 3), np.linspace(-180, 0, 3), indexing="ij")
+    raw = encode_mesh(lat, lon, np.zeros((3, 3)))
+    t0 = tmp_path / "0" / "0" / "0.terrain"
+    t0.parent.mkdir(parents=True)
+    t0.write_bytes(gzip.compress(raw))
+    t1 = tmp_path / "0" / "1" / "0.terrain"
+    t1.parent.mkdir(parents=True)
+    t1.write_bytes(b"\x1f\x8b\x08\x00truncated")
+
+    built_tasks = []
+    def fake_build(task):
+        built_tasks.append(task)
+        return task[0], task[1], task[2], 10, 5, None
+
+    monkeypatch.setattr(tiler, "_worker_init", lambda *a, **k: None)
+    monkeypatch.setattr(tiler, "_build_one", fake_build)
+    result = tiler.build_tileset([DemSource("unused", 0, 0)], tmp_path, [0])
+    assert result["levels"][0]["reused"] == 1
+    assert result["levels"][0]["built"] == 1
+    assert len(built_tasks) == 1
+    assert built_tasks[0][1] == 1
