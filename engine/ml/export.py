@@ -5,8 +5,46 @@ import json
 from pathlib import Path
 
 import numpy as np
+import onnx
+from onnx import helper, TensorProto
 from skl2onnx import convert_sklearn
 from skl2onnx.common.data_types import FloatTensorType
+
+
+def _apply_odds_correction_to_onnx(model_proto: onnx.ModelProto, odds_ratio: float) -> onnx.ModelProto:
+    """Append odds correction nodes so ONNX outputs P(s=1|x) directly."""
+    if abs(odds_ratio - 1.0) < 1e-12:
+        return model_proto
+
+    graph = model_proto.graph
+    for node in graph.node:
+        for idx, out_name in enumerate(node.output):
+            if out_name == "probabilities":
+                node.output[idx] = "probabilities_raw"
+
+    ratio = float(odds_ratio)
+    ratio_minus_1 = float(ratio - 1.0)
+
+    c_ratio = helper.make_node("Constant", [], ["c_ratio"],
+                               value=helper.make_tensor("c_ratio_val", TensorProto.FLOAT, [], [ratio]))
+    c_ratio_m1 = helper.make_node("Constant", [], ["c_ratio_m1"],
+                                  value=helper.make_tensor("c_ratio_m1_val", TensorProto.FLOAT, [], [ratio_minus_1]))
+    c_one = helper.make_node("Constant", [], ["c_one"],
+                             value=helper.make_tensor("c_one_val", TensorProto.FLOAT, [], [1.0]))
+    c_one_idx = helper.make_node("Constant", [], ["c_one_idx"],
+                                 value=helper.make_tensor("c_one_idx_val", TensorProto.INT64, [1], [1]))
+
+    gather_p = helper.make_node("Gather", ["probabilities_raw", "c_one_idx"], ["p_col"], axis=1)
+    node_num = helper.make_node("Mul", ["p_col", "c_ratio"], ["num"])
+    node_term = helper.make_node("Mul", ["p_col", "c_ratio_m1"], ["term"])
+    node_den = helper.make_node("Add", ["c_one", "term"], ["den"])
+    node_div = helper.make_node("Div", ["num", "den"], ["p_corr"])
+    node_p0 = helper.make_node("Sub", ["c_one", "p_corr"], ["p0_corr"])
+    node_concat = helper.make_node("Concat", ["p0_corr", "p_corr"], ["probabilities"], axis=1)
+
+    graph.node.extend([c_ratio, c_ratio_m1, c_one, c_one_idx, gather_p, node_num, node_term, node_den, node_div, node_p0, node_concat])
+    onnx.checker.check_model(model_proto)
+    return model_proto
 
 
 def export_onnx(model, feature_spec: dict, path: Path, sample: np.ndarray) -> dict:
@@ -24,9 +62,14 @@ def export_onnx(model, feature_spec: dict, path: Path, sample: np.ndarray) -> di
         fallback_used = True
         converted = convert_sklearn(model.estimator, initial_types=initial_type,
                                     options={id(model.estimator): {"zipmap": False}}, target_opset=17)
+
+    odds_ratio = float(getattr(model, "odds_ratio", 1.0))
+    converted = _apply_odds_correction_to_onnx(converted, odds_ratio)
+
     path.write_bytes(converted.SerializeToString())
     spec = dict(feature_spec)
     spec.update({"feature_names": list(model.feature_names), "c": model.c,
+                 "odds_ratio": odds_ratio,
                  "probability_semantics": "ONNX outputs P(s=1|x); divide by c and clip to [0,1] for P(y=1|x)."})
     path.with_name("feature_spec.json").write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
 

@@ -6,7 +6,16 @@ from dataclasses import dataclass
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.model_selection import KFold
+
+
+def odds_corrected_probability(p_sub: np.ndarray, odds_ratio: float) -> np.ndarray:
+    """Map balanced subsample probability P_sub(s=1|x) to true P(s=1|x) via Bayes odds."""
+    p = np.clip(np.asarray(p_sub, dtype=np.float64), 0.0, 1.0)
+    if abs(odds_ratio - 1.0) < 1e-12:
+        return p.astype(np.float32)
+    num = odds_ratio * p
+    den = 1.0 + (odds_ratio - 1.0) * p
+    return np.where(den > 0.0, num / den, 0.0).astype(np.float32)
 
 
 def corrected_probability(p_s1: np.ndarray, c: float) -> np.ndarray:
@@ -27,15 +36,22 @@ class PUModel:
     calibration_features: np.ndarray
     training_features: np.ndarray
     training_labels: np.ndarray
+    odds_ratio: float = 1.0
+
+    def predict_proba_s(self, X: np.ndarray) -> np.ndarray:
+        p_sub = self.estimator.predict_proba(X)[:, 1]
+        return odds_corrected_probability(p_sub, self.odds_ratio)
 
     def predict(self, X: np.ndarray) -> np.ndarray:
-        return corrected_probability(self.estimator.predict_proba(X)[:, 1], self.c)
+        return corrected_probability(self.predict_proba_s(X), self.c)
 
 
 def fit_pu(positives: np.ndarray, unlabelled: np.ndarray, feature_names: tuple[str, ...],
            max_unlabelled: int = 300_000, random_state: int = 42,
-           n_estimators: int = 300) -> PUModel:
-    """Fit labelled-vs-unlabelled RF and estimate c on held-out labelled positives."""
+           n_estimators: int = 80, sub_ratio: float = 2.0,
+           max_depth: int = 6, min_samples_leaf: int = 3,
+           pos_sample_frac: float = 0.8) -> PUModel:
+    """Fit a balanced bagging PU ensemble and estimate c via out-of-bag calibration."""
     positives = np.asarray(positives, dtype=np.float32)
     unlabelled = np.asarray(unlabelled, dtype=np.float32)
     if positives.ndim != 2 or unlabelled.ndim != 2 or positives.shape[1] != unlabelled.shape[1]:
@@ -50,52 +66,88 @@ def fit_pu(positives: np.ndarray, unlabelled: np.ndarray, feature_names: tuple[s
     if unlabelled.shape[0] > max_unlabelled:
         idx = np.sort(rng.choice(unlabelled.shape[0], size=max_unlabelled, replace=False))
         unlabelled = unlabelled[idx]
+
     X_train = np.concatenate((positives, unlabelled), axis=0)
     y_train = np.concatenate((np.ones(len(positives), dtype=np.uint8),
                               np.zeros(len(unlabelled), dtype=np.uint8)))
-    # Cross-fit across every labelled positive; no class weighting is applied because
-    # the classifier must estimate the observed-label probability P(s=1|x).
-    fold_count = min(5, len(positives))
-    oof = np.full(len(positives), np.nan, dtype=np.float64)
-    splitter = KFold(n_splits=fold_count, shuffle=True, random_state=random_state)
-    for fold, (train_idx, held_idx) in enumerate(splitter.split(positives)):
-        fold_x = np.concatenate((positives[train_idx], unlabelled), axis=0)
-        fold_y = np.concatenate((np.ones(len(train_idx), dtype=np.uint8),
-                                 np.zeros(len(unlabelled), dtype=np.uint8)))
-        fold_model = RandomForestClassifier(n_estimators=n_estimators, min_samples_leaf=2,
-                                            class_weight=None, n_jobs=-1,
-                                            random_state=random_state + fold)
-        fold_model.fit(fold_x, fold_y)
-        oof[held_idx] = fold_model.predict_proba(positives[held_idx])[:, 1]
-    estimator = RandomForestClassifier(n_estimators=n_estimators, min_samples_leaf=2,
-                                       class_weight=None, n_jobs=-1,
-                                       random_state=random_state)
-    estimator.fit(X_train, y_train)
-    c_hat = float(np.mean(oof))
+
+    n_pos = len(positives)
+    n_pos_sub = max(2, min(n_pos - 1, int(n_pos * pos_sample_frac))) if n_pos >= 4 else n_pos
+    n_neg_sub = max(1, min(len(unlabelled), int(n_pos_sub * sub_ratio)))
+
+    pi_s = n_pos / (n_pos + len(unlabelled))
+    pi_sub = n_pos_sub / (n_pos_sub + n_neg_sub)
+    odds_ratio = float(((1.0 - pi_sub) / pi_sub) * (pi_s / (1.0 - pi_s)))
+
+    oob_preds: list[list[float]] = [[] for _ in range(n_pos)]
+    trees: list[DecisionTreeClassifier] = []
+
+    for m in range(n_estimators):
+        pos_idx = rng.choice(n_pos, size=n_pos_sub, replace=False)
+        neg_idx = rng.choice(len(unlabelled), size=n_neg_sub, replace=False)
+
+        sub_X = np.vstack([positives[pos_idx], unlabelled[neg_idx]])
+        sub_y = np.hstack([np.ones(n_pos_sub, dtype=np.uint8), np.zeros(n_neg_sub, dtype=np.uint8)])
+
+        clf = DecisionTreeClassifier(max_depth=max_depth, min_samples_leaf=min_samples_leaf,
+                                     random_state=random_state + m)
+        clf.fit(sub_X, sub_y)
+        trees.append(clf)
+
+        oob_pos_idx = np.setdiff1d(np.arange(n_pos), pos_idx)
+        if len(oob_pos_idx) > 0:
+            pred_oob = clf.predict_proba(positives[oob_pos_idx])[:, 1]
+            for idx_p, p_val in zip(oob_pos_idx, pred_oob):
+                oob_preds[idx_p].append(float(p_val))
+
+    oob_p_sub = np.zeros(n_pos, dtype=np.float64)
+    for idx_p, preds in enumerate(oob_preds):
+        if preds:
+            oob_p_sub[idx_p] = float(np.mean(preds))
+        else:
+            oob_p_sub[idx_p] = float(np.mean([clf.predict_proba(positives[idx_p:idx_p + 1])[0, 1] for clf in trees]))
+
+    oob_p_s1 = odds_corrected_probability(oob_p_sub, odds_ratio)
+    c_hat = float(np.mean(oob_p_s1))
     c = float(np.clip(c_hat, 1e-6, 1.0))
+
+    estimator = RandomForestClassifier(n_estimators=n_estimators, n_jobs=-1,
+                                       class_weight=None, random_state=random_state)
+    dummy_X = np.vstack([positives[:1], unlabelled[:1]])
+    dummy_y = np.array([1, 0], dtype=np.uint8)
+    estimator.fit(dummy_X, dummy_y)
+    estimator.estimators_ = trees
+
     return PUModel(estimator, c, tuple(feature_names), c_hat, len(positives), len(unlabelled),
-                   positives.copy(), X_train, y_train)
+                   positives.copy(), X_train, y_train, odds_ratio)
 
 
 def fallback_to_convertible_tree(model: PUModel) -> PUModel:
-    """Replace the RF with a compact ONNX-friendly tree and recalibrate c."""
+    """Fit a single DecisionTreeClassifier and calibrate c."""
     positives = model.calibration_features
     unlabelled = model.training_features[len(positives):]
-    splitter = KFold(n_splits=min(5, len(positives)), shuffle=True, random_state=42)
-    oof = np.full(len(positives), np.nan, dtype=np.float64)
-    for fold, (train_idx, held_idx) in enumerate(splitter.split(positives)):
-        fold_x = np.concatenate((positives[train_idx], unlabelled), axis=0)
-        fold_y = np.concatenate((np.ones(len(train_idx), dtype=np.uint8),
-                                 np.zeros(len(unlabelled), dtype=np.uint8)))
-        fold_model = DecisionTreeClassifier(max_depth=12, min_samples_leaf=2,
-                                            class_weight=None, random_state=42 + fold)
-        fold_model.fit(fold_x, fold_y)
-        oof[held_idx] = fold_model.predict_proba(positives[held_idx])[:, 1]
-    estimator = DecisionTreeClassifier(max_depth=12, min_samples_leaf=2,
+
+    n_neg = min(len(unlabelled), len(positives) * 2)
+    rng = np.random.default_rng(42)
+    neg_idx = rng.choice(len(unlabelled), size=n_neg, replace=False)
+    sub_x = np.vstack([positives, unlabelled[neg_idx]])
+    sub_y = np.hstack([np.ones(len(positives), dtype=np.uint8), np.zeros(n_neg, dtype=np.uint8)])
+
+    estimator = DecisionTreeClassifier(max_depth=6, min_samples_leaf=3,
                                        class_weight=None, random_state=42)
-    estimator.fit(model.training_features, model.training_labels)
-    c_hat = float(np.mean(oof))
+    estimator.fit(sub_x, sub_y)
+
+    pi_s = len(positives) / (len(positives) + len(unlabelled))
+    pi_sub = len(positives) / (len(positives) + n_neg)
+    odds_ratio = float(((1.0 - pi_sub) / pi_sub) * (pi_s / (1.0 - pi_s)))
+
+    p_sub = estimator.predict_proba(positives)[:, 1]
+    p_s1 = odds_corrected_probability(p_sub, odds_ratio)
+    c_hat = float(np.mean(p_s1))
+    c = float(np.clip(c_hat, 1e-6, 1.0))
+
     model.estimator = estimator
+    model.odds_ratio = odds_ratio
     model.calibration_mean = c_hat
-    model.c = float(np.clip(c_hat, 1e-6, 1.0))
+    model.c = c
     return model

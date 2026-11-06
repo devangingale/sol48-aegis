@@ -36,3 +36,43 @@ def test_synthetic_positive_unlabelled_data_hides_a_known_fraction_of_positives(
     assert model.unlabelled_count == 380
     assert float(model.predict(all_positives).mean()) > float(model.predict(background).mean())
     assert model.calibration_count == len(labelled)
+
+
+def test_realistic_imbalance_avoids_binary_probability_collapse():
+    rng = np.random.default_rng(42)
+    n_pos = 50
+    n_unlabelled = 10_000
+    positives = rng.normal(loc=0.8, scale=1.0, size=(n_pos, 4)).astype(np.float32)
+    unl_neg = rng.normal(loc=0.0, scale=1.0, size=(n_unlabelled - 500, 4)).astype(np.float32)
+    unl_pos = rng.normal(loc=0.8, scale=1.0, size=(500, 4)).astype(np.float32)
+    unlabelled = np.vstack([unl_neg, unl_pos])
+
+    model = fit_pu(positives, unlabelled, feature_names=("f0", "f1", "f2", "f3"),
+                   max_unlabelled=n_unlabelled, random_state=42)
+    preds = model.predict(unlabelled)
+
+    zeros = np.mean(preds == 0.0)
+    ones = np.mean(preds == 1.0)
+    extreme_fraction = zeros + ones
+
+    assert extreme_fraction < 0.25, f"Extreme fraction {extreme_fraction:.3f} >= 0.25 (collapse)"
+    assert len(np.unique(preds)) >= 100, f"Too few distinct values ({len(np.unique(preds))})"
+
+
+def test_predictions_are_monotone_in_planted_signal():
+    rng = np.random.default_rng(42)
+    positives = rng.normal(loc=1.0, scale=0.8, size=(50, 1)).astype(np.float32)
+    unlabelled = np.concatenate([
+        rng.normal(loc=-1.0, scale=0.8, size=(9500, 1)),
+        rng.normal(loc=1.0, scale=0.8, size=(500, 1)),
+    ]).astype(np.float32)
+
+    model = fit_pu(positives, unlabelled, feature_names=("signal",),
+                   max_unlabelled=10_000, random_state=42)
+    grid = np.linspace(-2.0, 2.0, 30).reshape(-1, 1).astype(np.float32)
+    preds = model.predict(grid)
+
+    assert float(np.mean(preds[-10:])) > float(np.mean(preds[:10]))
+    from scipy.stats import spearmanr
+    corr, _ = spearmanr(grid[:, 0], preds)
+    assert corr > 0.85, f"Spearman correlation {corr:.3f} <= 0.85"

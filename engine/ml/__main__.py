@@ -145,6 +145,11 @@ def run() -> dict:
     unlabelled = features.values[~ez_buffer_mask]
     seed = int(value(s, "ml_seed"))
     block = int(value(s, "ml_spatial_block_deg"))
+    submodels = int(value(s, "ml_bagging_submodels"))
+    sub_ratio = float(value(s, "ml_bagging_sub_ratio"))
+    pos_sample_frac = float(value(s, "ml_bagging_pos_sample_frac"))
+    max_depth = int(value(s, "ml_tree_max_depth"))
+    min_leaf = int(value(s, "ml_tree_min_samples_leaf"))
     # CV is deliberately smaller than final training while remaining within the 300k cap.
     cols = features.flat_indices % GRID.cols
     rows = features.flat_indices // GRID.cols
@@ -153,9 +158,17 @@ def run() -> dict:
     cv = evaluate_spatial_cv(features.values, lat, lon, row_by_flat,
                              block_degrees=block, seed=seed,
                              max_unlabelled=min(75_000, int(value(s, "ml_unlabelled_cap"))),
-                             exclusion_mask=ez_buffer_mask)
+                             exclusion_mask=ez_buffer_mask,
+                             k_list=(1, 2, 5, 10, 20, 50),
+                             n_estimators=submodels, sub_ratio=sub_ratio,
+                             max_depth=max_depth, min_samples_leaf=min_leaf,
+                             pos_sample_frac=pos_sample_frac)
     model = fit_pu(positives, unlabelled, features.names,
-                   max_unlabelled=int(value(s, "ml_unlabelled_cap")), random_state=seed)
+                   max_unlabelled=int(value(s, "ml_unlabelled_cap")), random_state=seed,
+                   n_estimators=submodels, sub_ratio=sub_ratio,
+                   max_depth=max_depth, min_samples_leaf=min_leaf,
+                   pos_sample_frac=pos_sample_frac)
+
     web_dir = p.out / "web" / "ml"
     parity_rows = parity_sample(features.values, row_by_flat, sample_count=1000, seed=seed)
     parity = export_onnx(model, {"features": features.tables, "feature_names": list(features.names)},

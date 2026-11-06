@@ -9,7 +9,7 @@ from sklearn.metrics import roc_auc_score
 from .pu import fit_pu
 
 
-def predict_in_batches(model, X: np.ndarray, batch_size: int = 250_000) -> np.ndarray:
+def predict_in_batches(model, X: np.ndarray, batch_size: int = 500_000) -> np.ndarray:
     """Predict a population in bounded chunks to cap estimator working memory."""
     X = np.asarray(X)
     if batch_size < 1:
@@ -85,7 +85,11 @@ class SpatialCVResult:
 def evaluate_spatial_cv(X: np.ndarray, lat: np.ndarray, lon: np.ndarray,
                         positive_rows: np.ndarray, block_degrees: int = 20,
                         seed: int = 42, max_unlabelled: int = 300_000,
-                        exclusion_mask: np.ndarray | None = None) -> SpatialCVResult:
+                        exclusion_mask: np.ndarray | None = None,
+                        k_list: tuple[int, ...] = (5, 10, 20),
+                        n_estimators: int = 80, sub_ratio: float = 2.0,
+                        max_depth: int = 6, min_samples_leaf: int = 3,
+                        pos_sample_frac: float = 0.8) -> SpatialCVResult:
     """Hold out whole blocks and aggregate cell-level top-k recall and AUC."""
     X = np.asarray(X, dtype=np.float32)
     positive_rows = np.unique(np.asarray(positive_rows, dtype=np.int64))
@@ -117,7 +121,9 @@ def evaluate_spatial_cv(X: np.ndarray, lat: np.ndarray, lon: np.ndarray,
         model = fit_pu(X[train_positive], X[train_unlabelled_rows],
                        tuple(f"feature_{i}" for i in range(X.shape[1])),
                        max_unlabelled=max_unlabelled, random_state=seed + fold,
-                       n_estimators=100)
+                       n_estimators=n_estimators, sub_ratio=sub_ratio,
+                       max_depth=max_depth, min_samples_leaf=min_samples_leaf,
+                       pos_sample_frac=pos_sample_frac)
         prediction_sum += predict_in_batches(model, X)
         positive_oof[np.isin(positive_rows, test_positives)] = model.predict(X[test_positives])
         folds += 1
@@ -131,7 +137,7 @@ def evaluate_spatial_cv(X: np.ndarray, lat: np.ndarray, lon: np.ndarray,
     else:
         auc = float(roc_auc_score(labels, prediction))
     recalls = {}
-    for k in (5, 10, 20):
+    for k in k_list:
         recalls[k] = top_k_recall(prediction, labels, k, seed + k)
     return SpatialCVResult(recalls, auc, folds, int(positive_rows.size), block_degrees, seed,
                            int(valid.sum()), int(X.shape[0]))
