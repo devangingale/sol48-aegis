@@ -19,7 +19,19 @@ foreach ($entry in $links) {
     if (-not (Test-Path -LiteralPath $entry.Source)) { throw "Missing engine output: $($entry.Source)" }
     $target = Join-Path $dest $entry.Name
     if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -Recurse }
-    $itemType = if ($entry.Directory) { 'Junction' } else { 'SymbolicLink' }
-    New-Item -ItemType $itemType -Path $target -Target $entry.Source | Out-Null
-    Write-Host "Linked $($entry.Name) -> $($entry.Source)"
+    if ($entry.Directory) {
+        New-Item -ItemType Junction -Path $target -Target $entry.Source | Out-Null
+        $kind = 'junction'
+    } else {
+        # File symlinks need admin or Developer Mode on Windows; fall back to a hard link (same volume only).
+        # A hard link goes stale if the engine replaces the file, so re-run this script after an engine run.
+        try {
+            New-Item -ItemType SymbolicLink -Path $target -Target $entry.Source -ErrorAction Stop | Out-Null
+            $kind = 'symlink'
+        } catch {
+            New-Item -ItemType HardLink -Path $target -Target $entry.Source | Out-Null
+            $kind = 'hard link (re-run after engine runs)'
+        }
+    }
+    Write-Host "Linked $($entry.Name) -> $($entry.Source) [$kind]"
 }
