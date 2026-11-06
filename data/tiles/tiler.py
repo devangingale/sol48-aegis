@@ -25,11 +25,14 @@ class DemSource:
     path: str | Path
     priority: int
     max_level: int
+    feather_m: float = 0.0
 
     def __post_init__(self):
         object.__setattr__(self, "path", str(self.path))
         if self.max_level < 0:
             raise ValueError("max_level must be non-negative")
+        if self.feather_m < 0:
+            raise ValueError("feather_m must be non-negative")
 
 
 def tile_bounds(z: int, x: int, y: int) -> tuple[int, float, float, float, float]:
@@ -78,7 +81,7 @@ def _bounds_tuple(bounds) -> tuple[float, float, float, float]:
     return w, s, e, n
 
 
-def _tiles_for_bounds(level: int, bounds) -> tuple[list[tuple[int, int]], dict]:
+def _tiles_for_bounds(level: int, bounds, ring: int = 0) -> tuple[list[tuple[int, int]], dict]:
     w, s, e, n = _bounds_tuple(bounds)
     nx, ny = 1 << (level + 1), 1 << level
     span = 180.0 / ny
@@ -86,6 +89,11 @@ def _tiles_for_bounds(level: int, bounds) -> tuple[list[tuple[int, int]], dict]:
     x1 = max(0, min(nx - 1, int(math.ceil((e + 180) / span) - 1)))
     y0 = max(0, min(ny - 1, int(math.floor((s + 90) / span))))
     y1 = max(0, min(ny - 1, int(math.ceil((n + 90) / span) - 1)))
+    if ring > 0:
+        x0 = max(0, x0 - ring)
+        x1 = min(nx - 1, x1 + ring)
+        y0 = max(0, y0 - ring)
+        y1 = min(ny - 1, y1 + ring)
     return [(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)], {
         "startX": x0, "startY": y0, "endX": x1, "endY": y1}
 
@@ -170,7 +178,52 @@ def _mola_sample(datasets, lat, lon):
     return out.reshape(lat.shape).astype(np.float32)
 
 
-def _open_raster(source: DemSource):
+def _feather_weight_dataset(ds, feather_m: float):
+    from osgeo import gdal, osr
+    from scipy.ndimage import distance_transform_edt
+    gt = ds.GetGeoTransform()
+    x_res = abs(gt[1])
+    proj = ds.GetProjection()
+    is_geom = False
+    if proj:
+        srs = osr.SpatialReference()
+        srs.ImportFromWkt(proj)
+        is_geom = srs.IsGeographic()
+    px_m = x_res * 59274.0 if is_geom else x_res
+    downsample = max(1, int(round(20.0 / px_m))) if px_m < 20.0 else 1
+    w = max(1, ds.RasterXSize // downsample)
+    h = max(1, ds.RasterYSize // downsample)
+    band = ds.GetRasterBand(1)
+    nodata = band.GetNoDataValue()
+    arr = band.ReadAsArray(0, 0, ds.RasterXSize, ds.RasterYSize, buf_xsize=w, buf_ysize=h)
+    valid = np.isfinite(arr) if nodata is None else (np.isfinite(arr) & (arr != nodata))
+    px_size = px_m * downsample
+    feather_px = max(1.0, feather_m / px_size)
+    pad_valid = np.pad(valid, 1, mode="constant", constant_values=False)
+    pad_dist = distance_transform_edt(pad_valid)[1:-1, 1:-1]
+    dist = np.maximum(0.0, pad_dist - 0.5)
+    wt = np.clip(dist / feather_px, 0.0, 1.0).astype(np.float32)
+    mem_drv = gdal.GetDriverByName("MEM")
+    out = mem_drv.Create("", w, h, 1, gdal.GDT_Float32)
+    if proj:
+        out.SetProjection(proj)
+    new_gt = list(gt)
+    new_gt[1] *= downsample
+    new_gt[5] *= downsample
+    out.SetGeoTransform(new_gt)
+    out.GetRasterBand(1).WriteArray(wt)
+    return out
+
+
+def _feather_cache_path(cache_dir: Path | str | None, source: DemSource) -> Path | None:
+    if source.feather_m <= 0 or not source.path or not Path(source.path).is_file():
+        return None
+    stem = Path(source.path).stem
+    cdir = Path(cache_dir) if cache_dir else (Path(source.path).parent / ".cache")
+    return cdir / f"feather_{stem}_{int(source.feather_m)}m.tif"
+
+
+def _open_raster(source: DemSource, cache_dir: Path | str | None = None):
     from osgeo import gdal
     from osgeo import osr
     gdal.UseExceptions()
@@ -181,7 +234,21 @@ def _open_raster(source: DemSource):
     srs.ImportFromWkt(src.GetProjection())
     geog = srs.CloneGeogCS()
     geog.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-    return src, geog.ExportToWkt()
+    wt_ds = None
+    if source.feather_m > 0:
+        cpath = _feather_cache_path(cache_dir, source)
+        if cpath and cpath.is_file():
+            wt_ds = gdal.Open(str(cpath), gdal.GA_ReadOnly)
+        if wt_ds is None:
+            wt_ds = _feather_weight_dataset(src, source.feather_m)
+            if cpath:
+                try:
+                    cpath.parent.mkdir(parents=True, exist_ok=True)
+                    gdal.GetDriverByName("GTiff").CreateCopy(str(cpath), wt_ds)
+                    wt_ds = gdal.Open(str(cpath), gdal.GA_ReadOnly)
+                except Exception:
+                    pass
+    return src, geog.ExportToWkt(), wt_ds
 
 
 def _sample_raster(ds, geog_wkt, lat, lon):
@@ -198,6 +265,20 @@ def _sample_raster(ds, geog_wkt, lat, lon):
         west, east = west - 1e-7, east + 1e-7
     if south == north:
         south, north = max(-90, south - 1e-7), min(90, north + 1e-7)
+
+    # Fast, exact path for regular 2D grids (N x N)
+    if lat.ndim == 2 and lat.shape[0] == lat.shape[1] and lat.shape[0] > 1:
+        N = lat.shape[0]
+        dx = (east - west) / (N - 1)
+        dy = (north - south) / (N - 1)
+        bounds = [west - 0.5 * dx, south - 0.5 * dy, east + 0.5 * dx, north + 0.5 * dy]
+        target = gdal.Warp("", ds, format="MEM", dstSRS=geog_wkt,
+                           outputBounds=bounds, width=N, height=N,
+                           resampleAlg="bilinear", dstNodata=np.nan, outputType=gdal.GDT_Float32)
+        if target is not None:
+            arr = target.GetRasterBand(1).ReadAsArray()
+            return arr[::-1, :].astype(np.float32)
+
     target = gdal.Warp("", ds, format="MEM", dstSRS=geog_wkt,
                        outputBounds=[west, south, east, north],
                        width=max(2, int(math.ceil(math.sqrt(lat.size)))),
@@ -226,7 +307,7 @@ def _sample_raster(ds, geog_wkt, lat, lon):
 _WORKER = {}
 
 
-def _worker_init(sources, posts: int = 65):
+def _worker_init(sources, posts: int = 65, cache_dir: Path | str | None = None):
     from osgeo import gdal
     gdal.UseExceptions()
     gdal.SetCacheMax(256 * 1024 * 1024)
@@ -235,8 +316,8 @@ def _worker_init(sources, posts: int = 65):
         if Path(source.path).is_dir() or str(source.path).lower().endswith(".lbl"):
             opened.append((source, "mola", _mola_geometry(source.path)))
         else:
-            ds, geog_wkt = _open_raster(source)
-            opened.append((source, "raster", (ds, geog_wkt)))
+            ds, geog_wkt, wt_ds = _open_raster(source, cache_dir=cache_dir)
+            opened.append((source, "raster", (ds, geog_wkt, wt_ds)))
     _WORKER["sources"] = opened
     _WORKER["martini"] = Martini(posts)
 
@@ -248,10 +329,22 @@ def _sample_sources(level, lat, lon):
             continue
         if kind == "mola":
             values = _mola_sample(state, lat, lon)
+            valid = np.isfinite(values)
+            out[valid] = values[valid]
         else:
-            values = _sample_raster(state[0], state[1], lat, lon)
-        valid = np.isfinite(values)
-        out[valid] = values[valid]
+            ds, geog_wkt, wt_ds = state
+            values = _sample_raster(ds, geog_wkt, lat, lon)
+            valid = np.isfinite(values)
+            if wt_ds is not None:
+                weights = _sample_raster(wt_ds, geog_wkt, lat, lon)
+                weights = np.where(valid, np.clip(np.nan_to_num(weights), 0.0, 1.0), 0.0)
+                has_bg = np.isfinite(out)
+                blend_mask = (weights > 0) & has_bg
+                out[blend_mask] = weights[blend_mask] * values[blend_mask] + (1.0 - weights[blend_mask]) * out[blend_mask]
+                solo_mask = (weights > 0) & (~has_bg)
+                out[solo_mask] = values[solo_mask]
+            else:
+                out[valid] = values[valid]
     return out
 
 
@@ -357,7 +450,7 @@ def raster_geographic_bounds(path: str | Path) -> tuple[float, float, float, flo
 
 
 def build_tileset(sources: list[DemSource], out_dir: str | Path, levels,
-                  bounds=None) -> dict:
+                  bounds=None, ring: int = 0, force: bool = False) -> dict:
     """Build quantized-mesh tiles; `levels` is an inclusive max level or explicit level iterable.
 
     The function writes gzip-compressed `.terrain` files and updates `layer.json` availability.
@@ -370,6 +463,10 @@ def build_tileset(sources: list[DemSource], out_dir: str | Path, levels,
     level_list = _levels(levels)
     output = Path(out_dir)
     output.mkdir(parents=True, exist_ok=True)
+    cache_dir = output / ".cache"
+    for src in sources:
+        if src.feather_m > 0 and Path(src.path).is_file():
+            _open_raster(src, cache_dir=cache_dir)
     configured_workers = min(int(value(settings, "terrain_tile_workers")), max(1, os.cpu_count() or 1))
     global_posts = int(value(settings, "terrain_global_posts"))
     regional_posts = int(value(settings, "terrain_regional_posts"))
@@ -379,13 +476,13 @@ def build_tileset(sources: list[DemSource], out_dir: str | Path, levels,
     elapsed_all = time.perf_counter()
     avail = {}
     for level in level_list:
-        tiles, range_record = _tiles_for_bounds(level, bounds)
+        tiles, range_record = _tiles_for_bounds(level, bounds, ring=ring)
         posts = global_posts if level <= 5 else regional_posts
         tasks = []
         sizes = []
         existing_sizes = {}
         level_dir = output / str(level)
-        if level_dir.is_dir():
+        if level_dir.is_dir() and not force:
             for x_entry in os.scandir(level_dir):
                 if x_entry.is_dir():
                     try:
@@ -402,22 +499,39 @@ def build_tileset(sources: list[DemSource], out_dir: str | Path, levels,
                             except (ValueError, OSError):
                                 pass
 
-        # Spot-check a random sample of ~200 existing tiles for decode validity
-        if existing_sizes:
+        # Spot-check a random sample of ~200 existing tiles for decode validity and true raw size ratio
+        mean_ratio = 1.5
+        if existing_sizes and not force:
             import random
             keys = list(existing_sizes.keys())
             sample_count = min(200, len(keys))
             sample_keys = random.sample(keys, sample_count) if len(keys) > sample_count else keys
+            sample_ratios = []
             for sx, sy in sample_keys:
                 tile_p = output / str(level) / str(sx) / f"{sy}.terrain"
-                if _existing_tile_sizes(tile_p) is None:
+                tile_sizes = _existing_tile_sizes(tile_p)
+                if tile_sizes is None:
                     existing_sizes.pop((sx, sy), None)
+                else:
+                    raw_sz, gz_sz = tile_sizes
+                    existing_sizes[(sx, sy)] = (raw_sz, gz_sz)
+                    if gz_sz > 0:
+                        sample_ratios.append(raw_sz / gz_sz)
+            if sample_ratios:
+                mean_ratio = float(np.mean(sample_ratios))
 
-        for x, y in tiles:
-            sz = existing_sizes.get((x, y))
-            if sz is not None:
-                sizes.append((sz, sz))
-            else:
+        if not force:
+            for x, y in tiles:
+                sz_entry = existing_sizes.get((x, y))
+                if sz_entry is not None:
+                    if isinstance(sz_entry, tuple):
+                        sizes.append(sz_entry)
+                    else:
+                        sizes.append((int(round(sz_entry * mean_ratio)), sz_entry))
+                else:
+                    tasks.append((level, x, y, str(output), posts, err_factor))
+        else:
+            for x, y in tiles:
                 tasks.append((level, x, y, str(output), posts, err_factor))
         reused = len(sizes)
         t0 = time.perf_counter()
@@ -428,10 +542,10 @@ def build_tileset(sources: list[DemSource], out_dir: str | Path, levels,
         workers = 1 if use_serial else min(configured_workers, len(tasks))
         if tasks:
             if use_serial:
-                _worker_init(sources, posts)
+                _worker_init(sources, posts, cache_dir=cache_dir)
                 results = map(_build_one, tasks)
             else:
-                pool = mp.get_context("spawn").Pool(workers, initializer=_worker_init, initargs=(sources, posts))
+                pool = mp.get_context("spawn").Pool(workers, initializer=_worker_init, initargs=(sources, posts, str(cache_dir)))
                 results = pool.imap_unordered(_build_one, tasks, chunksize=4)
             try:
                 for result in results:
@@ -446,7 +560,7 @@ def build_tileset(sources: list[DemSource], out_dir: str | Path, levels,
                     pool.join()
         retry_failures = []
         if retry_tasks:
-            _worker_init(sources, posts)
+            _worker_init(sources, posts, cache_dir=cache_dir)
             for retry in retry_tasks:
                 z, x, y, raw_size, gz_size, error = _build_one(retry)
                 if error:
@@ -503,7 +617,7 @@ def write_viewer(out_dir: str | Path) -> Path:
     return page
 
 
-def build_default_terrain(root: str | Path = "D:/NASA - P11") -> dict:
+def build_default_terrain(root: str | Path = "D:/NASA - P11", force_regional: bool = False) -> dict:
     """Build MOLA planet levels and Jezero/Gale deep-dive sets under out/web/terrain."""
     root = Path(root)
     from engine.config.settings import load_settings, value
@@ -518,16 +632,16 @@ def build_default_terrain(root: str | Path = "D:/NASA - P11") -> dict:
     jezero_hirise = next((raw / "jezero_hirise_dtm").glob("*.tif"))
     blend = DemSource(raw / "mola_hrsc_blend" / "Mars_HRSC_MOLA_BlendDEM_Global_200mp_v2.tif", 1, zone_max)
     jezero_max = min(zone_max, 13)
-    jezero_sources = [mola, blend, DemSource(jezero_ctx, 10, jezero_max), DemSource(jezero_hirise, 20, jezero_max)]
+    jezero_sources = [mola, blend, DemSource(jezero_ctx, 10, jezero_max, feather_m=1000.0), DemSource(jezero_hirise, 20, jezero_max)]
     jezero_bounds = raster_geographic_bounds(jezero_ctx)
-    jezero = build_tileset(jezero_sources, output, range(planet_max + 1, jezero_max + 1), jezero_bounds)
-    gale = build_gale_terrain(root)
+    jezero = build_tileset(jezero_sources, output, range(planet_max + 1, jezero_max + 1), jezero_bounds, ring=1, force=force_regional)
+    gale = build_gale_terrain(root, force=force_regional)
     viewer = write_viewer(output)
     return {"planet": planet, "jezero": jezero, "gale": gale,
             "jezero_bounds": jezero_bounds, "gale_bounds": gale["gale_bounds"], "viewer": str(viewer)}
 
 
-def build_gale_terrain(root: str | Path = "D:/NASA - P11") -> dict:
+def build_gale_terrain(root: str | Path = "D:/NASA - P11", force: bool = False) -> dict:
     """Build or resume the Gale regional levels, preserving other available ranges."""
     root = Path(root)
     from engine.config.settings import load_settings, value
@@ -538,9 +652,9 @@ def build_gale_terrain(root: str | Path = "D:/NASA - P11") -> dict:
     mola = DemSource(raw / "mola_megdr_128", 0, planet_max)
     blend = DemSource(raw / "mola_hrsc_blend" / "Mars_HRSC_MOLA_BlendDEM_Global_200mp_v2.tif", 1, zone_max)
     gale_dem = raw / "gale_dem" / "MSL_Gale_DEM_Mosaic_1m_v3.tif"
-    sources = [mola, blend, DemSource(gale_dem, 20, zone_max)]
+    sources = [mola, blend, DemSource(gale_dem, 20, zone_max, feather_m=1000.0)]
     bounds = raster_geographic_bounds(gale_dem)
-    stats = build_tileset(sources, output, range(planet_max + 1, zone_max + 1), bounds)
+    stats = build_tileset(sources, output, range(planet_max + 1, zone_max + 1), bounds, ring=1, force=force)
     viewer = write_viewer(output)
     return {"gale": stats, "gale_bounds": bounds, "viewer": str(viewer)}
 
@@ -566,7 +680,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=os.environ.get("AEGIS_ROOT", "D:/NASA - P11"))
     parser.add_argument("--gale-only", action="store_true", help="build/resume the Gale set while preserving other levels")
+    parser.add_argument("--force-regional", action="store_true", help="force rebuilding regional levels with feathering")
     args = parser.parse_args()
-    result = build_gale_terrain(args.root) if args.gale_only else build_default_terrain(args.root)
+    if args.gale_only:
+        result = build_gale_terrain(args.root, force=args.force_regional)
+    else:
+        result = build_default_terrain(args.root, force_regional=args.force_regional)
     print(json.dumps(result, indent=2))
 
