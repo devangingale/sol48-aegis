@@ -251,7 +251,7 @@ async function loadCells(i0, j0, nx, ny) {
 // Edge feather, inward only: the outer FEATHER degrees of the 463 m crop blend linearly into the base
 // surface (global MOLA, or the flat placeholder without it), so nothing outside the crop is extrapolated.
 // 0.083° ≈ 5 km ≈ 10 DEM pixels.
-const FEATHER = 0.083;
+
 // 0 at the crop edge (or outside), rising linearly to 1 at FEATHER degrees inside
 function featherWeight(lon, lat) {
   const d = Math.min(lon - BOX.w, BOX.e - lon, lat - BOX.s, BOX.n - lat);
