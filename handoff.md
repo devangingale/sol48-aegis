@@ -132,6 +132,8 @@ The exaggeration slider is a GPU multiply (`scene.verticalExaggeration`); tiles 
   - Whole-zone 5 m streaming. Fixed the mirrored-tile bug (which also affected the Esri layer).
   - Latest commit `29f42ff`.
 
+- **2026-11-07 (Codex takeover, F-1-BOOT-MODULES):** Verified boot fix `1641b4d`; extracted CSS and application entry point, added config, engine staging links, worker files, antimeridian handling, lazy Esri layers, camera-driven imagery updates, and smoke/unit harness. Reused partial module files from the prior quota-limited worker. Verification and known test limitations are recorded in `orchestration/out/build-F-1-BOOT-MODULES.md`; latest task commits are recorded there.
+
 ## Known issues
 - At 3× exaggeration, steep chaos terrain can still show slight steps where terrain tiles of
   different detail meet. It looks cleanest at 1×.

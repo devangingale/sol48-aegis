@@ -31,6 +31,31 @@ python3 -m http.server 8765 --bind 127.0.0.1
 Needs `poc-qgis/jezero_dem_poc.tif` and `jezero_hillshade_poc.tif` (Devang's MOLA POC, see
 `poc-qgis/README.md`). Chrome pauses WebGL in background tabs, so a hidden tab stays black.
 
+
+## Application modules and local engine data
+
+The page is served over HTTP (ES modules and Cesium CDN assets do not work from `file://`). Start from the worktree root:
+
+```powershell
+& "D:/NASA - P11/tools/gdal-env/python.exe" -m http.server 8766 --bind 127.0.0.1
+# Open http://127.0.0.1:8766/frontend/cesium-jezero-smoke/
+```
+
+The HTML shell and BAGIS-style UI stay in `index.html`; styles are in `css/main.css`, `css/panel.css`, and `css/viewer.css`. `js/bootstrap.js` loads the Cesium version pinned in `js/config.js`; `js/entry.js` waits for it before importing `js/main.js`. The application entry uses the shared viewer from `js/core/viewer.js` and terrain/data functions from `js/core/terrain.js`; grid and place-name overlays are wired from `js/overlays/grid.js` and `js/overlays/names.js`. `js/config.js` centralizes Mars/data/CDN settings, and `js/coordinates.js` contains longitude helpers used by the Node unit test. Worker source is in `workers/ctx-worker.js` and `workers/zone-stream-worker.js`. The `js/core/layers.js` and `js/sites/` files contain preparatory component extraction but are not yet wired into the entry point; camera controls, guided tour, and inspector logic still live in `js/main.js`. Routing and conditions modules are documented stubs for later stages.
+
+Engine outputs are staged under ignored `data/engine/` as links, never copied. From PowerShell, run `frontend/cesium-jezero-smoke/stage-engine-data.ps1`; pass `-AegisRoot` if the repository root differs from `D:\NASA - P11`. On Windows, directories use junctions and individual files use hard links when creating a file symlink would require administrator privileges. On POSIX, run `AEGIS_ROOT=/path/to/repo frontend/cesium-jezero-smoke/stage-engine-data.sh`.
+
+Playwright is installed outside the repository in `D:/NASA - P11/tools/fe-test/`. Run both browser scenarios from the worktree root:
+
+```powershell
+$env:FE_SCENARIO = 'no-data'; node frontend/cesium-jezero-smoke/tests/smoke.mjs
+& .\frontend\cesium-jezero-smoke\stage-engine-data.ps1
+$env:FE_SCENARIO = 'engine-staged'; node frontend/cesium-jezero-smoke/tests/smoke.mjs
+node frontend/cesium-jezero-smoke/tests/coordinates.test.mjs
+```
+
+The Playwright harness serves the worktree, waits for the viewer and first Cesium `tilesLoaded`, checks page console and failed requests, and saves four camera screenshots for each scenario to `D:/NASA - P11/orchestration/out/fe-shots/F-1-BOOT-MODULES/`. Since the no-data run necessarily omits optional local rasters, the harness fulfills only their local 404 responses with empty 204 responses so Chromium does not emit automatic failed-resource errors; app code still handles empty/malformed optional data through its existing safe fallback.
+
 ## Interface
 
 Layout follows the BAGIS Earth Engine app pattern (header, left control panel, map with
