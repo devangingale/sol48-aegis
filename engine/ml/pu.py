@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import KFold
 
 
 def corrected_probability(p_s1: np.ndarray, c: float) -> np.ndarray:
@@ -50,27 +50,51 @@ def fit_pu(positives: np.ndarray, unlabelled: np.ndarray, feature_names: tuple[s
     if unlabelled.shape[0] > max_unlabelled:
         idx = np.sort(rng.choice(unlabelled.shape[0], size=max_unlabelled, replace=False))
         unlabelled = unlabelled[idx]
-    pos_train, pos_cal = train_test_split(positives, test_size=max(1, int(np.ceil(0.2 * len(positives)))),
-                                         random_state=random_state, shuffle=True)
-    X_train = np.concatenate((pos_train, unlabelled), axis=0)
-    y_train = np.concatenate((np.ones(len(pos_train), dtype=np.uint8),
+    X_train = np.concatenate((positives, unlabelled), axis=0)
+    y_train = np.concatenate((np.ones(len(positives), dtype=np.uint8),
                               np.zeros(len(unlabelled), dtype=np.uint8)))
+    # Cross-fit across every labelled positive; no class weighting is applied because
+    # the classifier must estimate the observed-label probability P(s=1|x).
+    fold_count = min(5, len(positives))
+    oof = np.full(len(positives), np.nan, dtype=np.float64)
+    splitter = KFold(n_splits=fold_count, shuffle=True, random_state=random_state)
+    for fold, (train_idx, held_idx) in enumerate(splitter.split(positives)):
+        fold_x = np.concatenate((positives[train_idx], unlabelled), axis=0)
+        fold_y = np.concatenate((np.ones(len(train_idx), dtype=np.uint8),
+                                 np.zeros(len(unlabelled), dtype=np.uint8)))
+        fold_model = RandomForestClassifier(n_estimators=n_estimators, min_samples_leaf=2,
+                                            class_weight=None, n_jobs=-1,
+                                            random_state=random_state + fold)
+        fold_model.fit(fold_x, fold_y)
+        oof[held_idx] = fold_model.predict_proba(positives[held_idx])[:, 1]
     estimator = RandomForestClassifier(n_estimators=n_estimators, min_samples_leaf=2,
-                                       class_weight="balanced_subsample", n_jobs=-1,
+                                       class_weight=None, n_jobs=-1,
                                        random_state=random_state)
     estimator.fit(X_train, y_train)
-    c_hat = float(estimator.predict_proba(pos_cal)[:, 1].mean())
+    c_hat = float(np.mean(oof))
     c = float(np.clip(c_hat, 1e-6, 1.0))
-    return PUModel(estimator, c, tuple(feature_names), c_hat, len(pos_cal), len(unlabelled),
-                   pos_cal, X_train, y_train)
+    return PUModel(estimator, c, tuple(feature_names), c_hat, len(positives), len(unlabelled),
+                   positives.copy(), X_train, y_train)
 
 
 def fallback_to_convertible_tree(model: PUModel) -> PUModel:
     """Replace the RF with a compact ONNX-friendly tree and recalibrate c."""
+    positives = model.calibration_features
+    unlabelled = model.training_features[len(positives):]
+    splitter = KFold(n_splits=min(5, len(positives)), shuffle=True, random_state=42)
+    oof = np.full(len(positives), np.nan, dtype=np.float64)
+    for fold, (train_idx, held_idx) in enumerate(splitter.split(positives)):
+        fold_x = np.concatenate((positives[train_idx], unlabelled), axis=0)
+        fold_y = np.concatenate((np.ones(len(train_idx), dtype=np.uint8),
+                                 np.zeros(len(unlabelled), dtype=np.uint8)))
+        fold_model = DecisionTreeClassifier(max_depth=12, min_samples_leaf=2,
+                                            class_weight=None, random_state=42 + fold)
+        fold_model.fit(fold_x, fold_y)
+        oof[held_idx] = fold_model.predict_proba(positives[held_idx])[:, 1]
     estimator = DecisionTreeClassifier(max_depth=12, min_samples_leaf=2,
-                                        class_weight="balanced", random_state=42)
+                                       class_weight=None, random_state=42)
     estimator.fit(model.training_features, model.training_labels)
-    c_hat = float(estimator.predict_proba(model.calibration_features)[:, 1].mean())
+    c_hat = float(np.mean(oof))
     model.estimator = estimator
     model.calibration_mean = c_hat
     model.c = float(np.clip(c_hat, 1e-6, 1.0))

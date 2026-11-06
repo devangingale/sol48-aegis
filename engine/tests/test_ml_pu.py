@@ -16,6 +16,8 @@ def test_fit_pu_uses_calibration_positives_and_caps_unlabelled_sample():
 
     assert model.c == model.calibration_mean
     assert 0 < model.c <= 1
+    assert model.calibration_count == 40
+    assert model.estimator.class_weight is None
     assert model.unlabelled_count == 35
     assert model.predict(positives).shape == (40,)
     assert np.all((model.predict(positives) >= 0) & (model.predict(positives) <= 1))
@@ -33,3 +35,4 @@ def test_synthetic_positive_unlabelled_data_hides_a_known_fraction_of_positives(
 
     assert model.unlabelled_count == 380
     assert float(model.predict(all_positives).mean()) > float(model.predict(background).mean())
+    assert model.calibration_count == len(labelled)

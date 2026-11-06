@@ -43,6 +43,36 @@ def _positive_indices(known, passed: np.ndarray, score: np.ndarray, radius: int 
     return np.unique(np.asarray(chosen, dtype=np.int64))
 
 
+def _ez_neighbor_indices(centers: list[tuple[int, int]], shape: tuple[int, int], radius: int = 3) -> np.ndarray:
+    """Flat indices in the circular r-neighbour buffers around known EZ centres."""
+    rows, cols = shape
+    if radius < 0:
+        raise ValueError("radius must be non-negative")
+    cells = set()
+    for r0, c0 in centers:
+        for dr in range(-radius, radius + 1):
+            rr = r0 + dr
+            if rr < 0 or rr >= rows:
+                continue
+            for dc in range(-radius, radius + 1):
+                if dr * dr + dc * dc <= radius * radius:
+                    cells.add(rr * cols + ((c0 + dc) % cols))
+    return np.asarray(sorted(cells), dtype=np.int64)
+
+
+def parity_sample(values: np.ndarray, positive_rows: np.ndarray, sample_count: int = 1000,
+                  seed: int = 42) -> np.ndarray:
+    """Select a seeded sample spanning the grid and force known positives into parity rows."""
+    values = np.asarray(values)
+    positive_rows = np.unique(np.asarray(positive_rows, dtype=np.int64))
+    if sample_count < positive_rows.size or sample_count > values.shape[0]:
+        raise ValueError("sample_count must fit all positives and not exceed the row count")
+    remaining = np.setdiff1d(np.arange(values.shape[0]), positive_rows, assume_unique=True)
+    rng = np.random.default_rng(seed)
+    sampled = rng.choice(remaining, size=sample_count - positive_rows.size, replace=False)
+    return np.sort(np.concatenate((positive_rows, sampled)))
+
+
 def _read_score(root: Path, passed: np.ndarray) -> np.ndarray:
     score_path = root / ".screen-cache" / "survivability_pct.npy"
     if not score_path.exists():
@@ -104,7 +134,15 @@ def run() -> dict:
     positives = features.values[row_by_flat]
     is_positive = np.zeros(features.flat_indices.size, dtype=bool)
     is_positive[row_by_flat] = True
-    unlabelled = features.values[~is_positive]
+    ez_centers = [cell_of(site.lat, site.lon_east) for site in known
+                  if site.kind == "ez" and -60 <= site.lat < 60]
+    ez_buffer_flat = _ez_neighbor_indices(ez_centers, passed.shape, radius=3)
+    buffer_rows = np.searchsorted(features.flat_indices, ez_buffer_flat)
+    buffer_rows = buffer_rows[(buffer_rows < len(features.flat_indices)) &
+                              (features.flat_indices[np.minimum(buffer_rows, len(features.flat_indices) - 1)] == ez_buffer_flat)]
+    ez_buffer_mask = np.zeros(features.flat_indices.size, dtype=bool)
+    ez_buffer_mask[buffer_rows] = True
+    unlabelled = features.values[~ez_buffer_mask]
     seed = int(value(s, "ml_seed"))
     block = int(value(s, "ml_spatial_block_deg"))
     # CV is deliberately smaller than final training while remaining within the 300k cap.
@@ -114,12 +152,14 @@ def run() -> dict:
     lon = (cols + 0.5) * GRID.res
     cv = evaluate_spatial_cv(features.values, lat, lon, row_by_flat,
                              block_degrees=block, seed=seed,
-                             max_unlabelled=min(75_000, int(value(s, "ml_unlabelled_cap"))))
+                             max_unlabelled=min(75_000, int(value(s, "ml_unlabelled_cap"))),
+                             exclusion_mask=ez_buffer_mask)
     model = fit_pu(positives, unlabelled, features.names,
                    max_unlabelled=int(value(s, "ml_unlabelled_cap")), random_state=seed)
     web_dir = p.out / "web" / "ml"
+    parity_rows = parity_sample(features.values, row_by_flat, sample_count=1000, seed=seed)
     parity = export_onnx(model, {"features": features.tables, "feature_names": list(features.names)},
-                         web_dir / "expert_likeness.onnx", features.values[:1000])
+                         web_dir / "expert_likeness.onnx", features.values[parity_rows])
     score_flat = model.predict(features.values)
     full = np.full(passed.shape, np.nan, dtype=np.float32)
     full.ravel()[features.flat_indices] = score_flat
@@ -162,10 +202,14 @@ def run() -> dict:
         "method": f"Elkan & Noto 2008 PU; {type(model.estimator).__name__}; #50",
         "features": list(features.names), "veto_passing_cells": int(features.values.shape[0]),
         "positive_ez_cells": int(positive_flat.size), "unlabelled_training_count": model.unlabelled_count,
+        "ez_buffer_cell_count": int(ez_buffer_mask.sum()),
         "c": model.c, "calibration_mean": model.calibration_mean,
         "cv": {"block_degrees": cv.block_degrees, "fold_count": cv.fold_count,
                "held_out_ez_count": cv.held_out_ez_count,
-               "recall_top_k": {str(k): v for k, v in cv.recall_top_k.items()}, "auc": cv.auc, "seed": cv.seed},
+               "recall_top_k": {str(k): v for k, v in cv.recall_top_k.items()}, "auc": cv.auc, "seed": cv.seed,
+               "evaluated_cell_count": cv.evaluated_cell_count,
+               "population_cell_count": cv.population_cell_count,
+               "tie_policy": "exact top-k by score rank; seeded random tie break"},
         "cutoffs": {"score_top_quartile": score_cut, "score_median": score_mid,
                     "expert_top_quartile": expert_cut, "expert_median": expert_mid},
         "overlooked_candidates": overlooked, "proposer_favourites": favourites,

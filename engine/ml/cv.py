@@ -9,6 +9,54 @@ from sklearn.metrics import roc_auc_score
 from .pu import fit_pu
 
 
+def predict_in_batches(model, X: np.ndarray, batch_size: int = 250_000) -> np.ndarray:
+    """Predict a population in bounded chunks to cap estimator working memory."""
+    X = np.asarray(X)
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
+    result = np.empty(X.shape[0], dtype=np.float32)
+    for start in range(0, X.shape[0], batch_size):
+        stop = min(start + batch_size, X.shape[0])
+        result[start:stop] = model.predict(X[start:stop])
+    return result
+
+
+def top_k_recall(scores: np.ndarray, positive_mask: np.ndarray, k: int, seed: int = 42) -> float:
+    """Recall among exactly the top k percent, resolving boundary ties by seeded random order."""
+    scores = np.asarray(scores, dtype=float)
+    positive_mask = np.asarray(positive_mask, dtype=bool)
+    if scores.ndim != 1 or positive_mask.shape != scores.shape or not 1 <= k <= 100:
+        raise ValueError("scores and positive_mask must be equal 1-D arrays and k in [1, 100]")
+    positive_count = int(positive_mask.sum())
+    if not positive_count or not scores.size:
+        return float("nan")
+    target = max(1, int(np.ceil(scores.size * k / 100)))
+    order = np.lexsort((np.random.default_rng(seed).random(scores.size), -scores))
+    return float(positive_mask[order[:target]].sum() / positive_count)
+
+
+def cv_training_rows(lat: np.ndarray, lon: np.ndarray, positive_rows: np.ndarray,
+                     test_block: int, exclusion_mask: np.ndarray | None = None,
+                     block_degrees: int = 20) -> np.ndarray:
+    """Return rows outside the held-out and one-block coordinate buffer, excluding EZ buffers."""
+    lat, lon = np.asarray(lat), np.asarray(lon)
+    blocks = spatial_block_ids(lat, lon, block_degrees)
+    n = len(blocks)
+    allowed = blocks != test_block
+    nlon = int(np.ceil(360 / block_degrees))
+    lat_bin = np.floor((lat + 90.0) / block_degrees).astype(int)
+    lon_bin = np.floor((lon % 360.0) / block_degrees).astype(int)
+    p_lat, p_lon = divmod(int(test_block), nlon)
+    dlon = np.minimum((lon_bin - p_lon) % nlon, (p_lon - lon_bin) % nlon)
+    allowed &= ~((np.abs(lat_bin - p_lat) <= 1) & (dlon <= 1))
+    if exclusion_mask is not None:
+        exclusion_mask = np.asarray(exclusion_mask, dtype=bool)
+        if exclusion_mask.shape != (n,):
+            raise ValueError("exclusion_mask must match the coordinate rows")
+        allowed &= ~exclusion_mask
+    return np.flatnonzero(allowed)
+
+
 def spatial_block_ids(lat: np.ndarray, lon: np.ndarray, block_degrees: int = 20) -> np.ndarray:
     """Assign deterministic 20-degree latitude/longitude block labels."""
     if block_degrees <= 0:
@@ -30,11 +78,14 @@ class SpatialCVResult:
     held_out_ez_count: int
     block_degrees: int
     seed: int
+    evaluated_cell_count: int
+    population_cell_count: int
 
 
 def evaluate_spatial_cv(X: np.ndarray, lat: np.ndarray, lon: np.ndarray,
                         positive_rows: np.ndarray, block_degrees: int = 20,
-                        seed: int = 42, max_unlabelled: int = 300_000) -> SpatialCVResult:
+                        seed: int = 42, max_unlabelled: int = 300_000,
+                        exclusion_mask: np.ndarray | None = None) -> SpatialCVResult:
     """Hold out whole blocks and aggregate cell-level top-k recall and AUC."""
     X = np.asarray(X, dtype=np.float32)
     positive_rows = np.unique(np.asarray(positive_rows, dtype=np.int64))
@@ -46,24 +97,32 @@ def evaluate_spatial_cv(X: np.ndarray, lat: np.ndarray, lon: np.ndarray,
     positive_blocks = np.unique(blocks[positive_rows])
     positive_mask = np.zeros(X.shape[0], dtype=bool)
     positive_mask[positive_rows] = True
-    scores = np.full(X.shape[0], np.nan, dtype=np.float32)
+    prediction_sum = np.zeros(X.shape[0], dtype=np.float64)
+    positive_oof = np.full(positive_rows.size, np.nan, dtype=np.float32)
     folds = 0
     for fold, block in enumerate(positive_blocks):
-        test_mask = blocks == block
         test_positives = positive_rows[blocks[positive_rows] == block]
-        train_positive = positive_rows[blocks[positive_rows] != block]
-        if len(test_positives) == 0 or len(train_positive) < 3:
+        allowed_rows = cv_training_rows(lat, lon, positive_rows, int(block), None, block_degrees)
+        allowed_mask = np.zeros(X.shape[0], dtype=bool)
+        allowed_mask[allowed_rows] = True
+        train_positive = positive_rows[allowed_mask[positive_rows]]
+        if len(train_positive) < 3:
             continue
-        train_unlabelled_rows = np.flatnonzero(~positive_mask & ~test_mask)
+        unlabelled_allowed = allowed_mask & ~positive_mask
+        if exclusion_mask is not None:
+            unlabelled_allowed &= ~np.asarray(exclusion_mask, dtype=bool)
+        train_unlabelled_rows = np.flatnonzero(unlabelled_allowed)
         if train_unlabelled_rows.size == 0:
             continue
         model = fit_pu(X[train_positive], X[train_unlabelled_rows],
                        tuple(f"feature_{i}" for i in range(X.shape[1])),
                        max_unlabelled=max_unlabelled, random_state=seed + fold,
                        n_estimators=100)
-        rows = np.flatnonzero(test_mask)
-        scores[rows] = model.predict(X[rows])
+        prediction_sum += predict_in_batches(model, X)
+        positive_oof[np.isin(positive_rows, test_positives)] = model.predict(X[test_positives])
         folds += 1
+    scores = (prediction_sum / folds).astype(np.float32) if folds else np.full(X.shape[0], np.nan, dtype=np.float32)
+    scores[positive_rows] = positive_oof
     valid = np.isfinite(scores)
     labels = positive_mask[valid]
     prediction = scores[valid]
@@ -73,6 +132,6 @@ def evaluate_spatial_cv(X: np.ndarray, lat: np.ndarray, lon: np.ndarray,
         auc = float(roc_auc_score(labels, prediction))
     recalls = {}
     for k in (5, 10, 20):
-        cutoff = np.percentile(prediction, 100 - k) if prediction.size else np.nan
-        recalls[k] = float(np.mean(scores[positive_rows] >= cutoff)) if np.isfinite(cutoff) else float("nan")
-    return SpatialCVResult(recalls, auc, folds, int(positive_rows.size), block_degrees, seed)
+        recalls[k] = top_k_recall(prediction, labels, k, seed + k)
+    return SpatialCVResult(recalls, auc, folds, int(positive_rows.size), block_degrees, seed,
+                           int(valid.sum()), int(X.shape[0]))
