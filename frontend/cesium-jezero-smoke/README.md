@@ -31,6 +31,57 @@ python3 -m http.server 8765 --bind 127.0.0.1
 Needs `poc-qgis/jezero_dem_poc.tif` and `jezero_hillshade_poc.tif` (Devang's MOLA POC, see
 `poc-qgis/README.md`). Chrome pauses WebGL in background tabs, so a hidden tab stays black.
 
+
+## Application modules and local engine data
+
+The page is served over HTTP (ES modules and Cesium CDN assets do not work from `file://`). Start from the worktree root:
+
+```powershell
+& "D:/NASA - P11/tools/gdal-env/python.exe" -m http.server 8766 --bind 127.0.0.1
+# Open http://127.0.0.1:8766/frontend/cesium-jezero-smoke/
+```
+
+The HTML shell and BAGIS-style UI stay in `index.html`; styles are in `css/main.css`, `css/panel.css`, and `css/viewer.css`.
+
+### JavaScript module map
+
+Every runtime file under `js/` and `workers/` is either live (imported or started by the entry point) or an intentional stage stub:
+
+| File | Status | Role |
+|---|---|---|
+| `js/bootstrap.js` | live | Loads pinned Cesium and signals readiness. |
+| `js/entry.js` | live | Waits for Cesium and imports `main.js`. |
+| `js/config.js` | live | Mars constants, data roots, and CDN versions. |
+| `js/main.js` | live | Page runtime: layers, sites/markers/cards, camera controls, tour, inspector. |
+| `js/core/viewer.js` | live | Cesium Mars viewer and shared view helpers. |
+| `js/core/terrain.js` | live | Terrain loading and sampling. |
+| `js/coordinates.js` | live | Circular longitude midpoint helper. |
+| `js/overlays/grid.js` | live | Latitude/longitude grid. |
+| `js/overlays/names.js` | live | Gazetteer labels and decluttering. |
+| `js/sites/sites-store.js` | stub | F-2 engine site ingestion and ranking. |
+| `js/routing/router-client.js` | stub | F-2 walking router bridge. |
+| `js/routing/route-card.js` | stub | F-2 route card. |
+| `js/routing/abort-layer.js` | stub | F-2 abort map. |
+| `js/overlays/conditions.js` | stub | F-2 conditions and dose overlays. |
+| `workers/ctx-worker.js` | live | Global CTX tile composition; started by `main.js`. |
+| `workers/zone-stream-worker.js` | live | Zone CTX range reads; started by `main.js`. |
+| `workers/router-worker.js` | stub | F-2 walking router worker. |
+
+The prior `js/core/layers.js`, `js/sites/markers.js`, and `js/sites/site-card.js` were preparatory duplicates. Their implementations stay live in `js/main.js`, where layer toggles and site selection also connect to tour/camera behavior; one-line pointers mark those sections. The duplicate files were removed so each implementation has one source.
+
+Engine outputs are staged under ignored `data/engine/` as links, never copied. From PowerShell, run `frontend/cesium-jezero-smoke/stage-engine-data.ps1`; pass `-AegisRoot` if the repository root differs from `D:\NASA - P11`. On Windows, directories use junctions and individual files use hard links when creating a file symlink would require administrator privileges. On POSIX, run `AEGIS_ROOT=/path/to/repo frontend/cesium-jezero-smoke/stage-engine-data.sh`.
+
+Playwright is installed outside the repository in `D:/NASA - P11/tools/fe-test/`. Run both browser scenarios from the worktree root:
+
+```powershell
+$env:FE_SCENARIO = 'no-data'; node frontend/cesium-jezero-smoke/tests/smoke.mjs
+& .\frontend\cesium-jezero-smoke\stage-engine-data.ps1
+$env:FE_SCENARIO = 'engine-staged'; node frontend/cesium-jezero-smoke/tests/smoke.mjs
+node frontend/cesium-jezero-smoke/tests/coordinates.test.mjs
+```
+
+The Playwright harness serves the worktree, waits for the viewer and first Cesium `tilesLoaded`, checks page console and failed requests, and saves four camera screenshots for each scenario to `D:/NASA - P11/orchestration/out/fe-shots/F-1-BOOT-MODULES/`. Since the no-data run necessarily omits optional local rasters, the harness fulfills only their local 404 responses with empty 204 responses so Chromium does not emit automatic failed-resource errors; app code still handles empty/malformed optional data through its existing safe fallback.
+
 ## Interface
 
 Layout follows the BAGIS Earth Engine app pattern (header, left control panel, map with

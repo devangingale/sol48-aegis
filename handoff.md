@@ -132,6 +132,8 @@ The exaggeration slider is a GPU multiply (`scene.verticalExaggeration`); tiles 
   - Whole-zone 5 m streaming. Fixed the mirrored-tile bug (which also affected the Esri layer).
   - Latest commit `29f42ff`.
 
+- **2026-11-07 (Codex takeover, F-1-BOOT-MODULES):** Verified boot fix `1641b4d`; extracted CSS and application entry point, added config, engine staging links, worker files, antimeridian handling, lazy Esri layers, camera-driven imagery updates, and smoke/unit harness. Reused partial module files from the prior quota-limited worker. Verification and known test limitations are recorded in `orchestration/out/build-F-1-BOOT-MODULES.md`; latest task commits are recorded there.
+
 ## Known issues
 - At 3× exaggeration, steep chaos terrain can still show slight steps where terrain tiles of
   different detail meet. It looks cleanest at 1×.
@@ -158,3 +160,5 @@ The exaggeration slider is a GPU multiply (`scene.verticalExaggeration`); tiles 
 5. Optional: find more 20 m DTMs (USGS / PDS) for other zones; remove the 5 m centre patches if
    the stream proves reliable.
 6. Before demo day: test on the presentation laptop and network; open the PR to `main`.
+
+- **2026-11-07 (F-1-FINISH):** Removed the unused duplicate layer/site module copies; their live runtime logic remains in frontend/cesium-jezero-smoke/js/main.js with pointer comments because extraction crosses camera/tour callbacks. README now maps every js/ and workers/ file as live or F-stage stub. Verification: no-data and engine-staged Playwright runs each had 0 console errors and 0 failed requests; 4 coordinate cases passed; final camera shots are in orchestration/out/fe-shots/F-1-BOOT-MODULES/after-finish-*.png.
